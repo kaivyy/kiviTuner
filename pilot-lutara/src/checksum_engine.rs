@@ -14,7 +14,7 @@ use kivi_checksum::multi_ecu::{
     ChecksumRepairMode, DetectedChecksumMatch,
 };
 use kivi_checksum::oem::registry::{
-    auto_detect_oem_checksums, list_oem_algorithms, repair_oem_by_id, verify_oem_by_id,
+    auto_detect_oem_checksums, list_oem_algorithms, repair_oem_by_id,
 };
 use kivi_checksum::oem::{OemAlgorithmInfo, OemChecksumReport};
 use kivi_checksum::xdf_checksum::{
@@ -59,12 +59,6 @@ impl ChecksumAuditSnapshot {
 /// Lists all registered OEM checksum algorithms for Workbench catalog display and filtering.
 pub fn catalog_oem_algorithms() -> Vec<OemAlgorithmInfo> {
     list_oem_algorithms()
-}
-
-/// Verifies one specific OEM algorithm ID against `shadow` without mutating any bytes.
-#[allow(dead_code)]
-pub fn verify_single_oem(shadow: &[u8], algorithm_id: &str) -> Result<OemChecksumReport, String> {
-    verify_oem_by_id(shadow, algorithm_id)
 }
 
 /// Extracts `<XDFCHECKSUM>` specifications from UTF-8 XML XDF bytes.

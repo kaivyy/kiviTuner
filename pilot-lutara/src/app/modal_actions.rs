@@ -56,7 +56,7 @@ impl PilotApp {
                 }
                 _ => false,
             },
-            "wb_scan_opts" | "wb_scan_run" => match key {
+            "wb_scan_opts" => match key {
                 "chk_1d" => {
                     self.workbench.scan_1d = !self.workbench.scan_1d;
                     true
@@ -75,10 +75,6 @@ impl PilotApp {
                 }
                 "chk_dyn" => {
                     self.workbench.scan_dynamic = !self.workbench.scan_dynamic;
-                    true
-                }
-                "run_scan" => {
-                    self.workbench.scan_ran = true;
                     true
                 }
                 _ => false,
@@ -223,8 +219,8 @@ impl PilotApp {
             },
             "diff_filters" | "diff_rows" => {
                 if let Some(idx) = item.and_then(|i| usize::try_from(i.checked_sub(1)?).ok()) {
-                    let (list, _, _, _) = self.compute_bindiff_view();
-                    if let Some(cl) = list.get(idx) {
+                    let diff = self.compute_bindiff_view();
+                    if let Some(cl) = diff.clusters.get(idx) {
                         let start = cl.start;
                         self.active_modal = None;
                         if key == "diff_hex" {

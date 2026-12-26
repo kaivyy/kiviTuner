@@ -40,7 +40,32 @@ pub fn telemetry_modal(
     height: u16,
     k: KiviTokens,
 ) -> Card {
-    let f = scenario_frame(app.telemetry_scenario);
+    let mut f = scenario_frame(app.telemetry_scenario);
+    let live_sim_tick = app
+        .parity
+        .hw_sim
+        .state
+        .is_connected()
+        .then_some(app.parity.last_sim_tick)
+        .flatten();
+    if let Some(tick) = live_sim_tick {
+        f.label = "SIM BUS · LIVE";
+        f.stream_label = "Stream: Offline Simulator Tick (No Physical ECU)";
+        f.rpm = tick.rpm;
+        f.peak_rpm = f.peak_rpm.max(tick.rpm);
+        f.tps = tick.tps_pct;
+        f.map_kpa = tick.map_kpa;
+        f.afr = tick.afr;
+        f.ect_c = tick.ect_c;
+        f.batt_v = tick.batt_v;
+        f.seq = tick.seq as u32;
+        f.low_volt = tick.batt_v < 12.2;
+        f.overheat = tick.ect_c > 105.0;
+        f.cel = false;
+        f.limp = false;
+        f.stale = false;
+        f.comm_fault = false;
+    }
     let is_boost = f.map_kpa > 105.0;
     let is_shift = f.rpm >= REDLINE_RPM;
     let (afr_tag, afr_bg, afr_fg) = if f.afr <= 14.3 {
@@ -524,7 +549,9 @@ pub fn telemetry_modal(
         6,
     );
 
-    // Datalogger Recording & Export toolbar (read-only disabled controls)
+    // Datalogger Recording & Export toolbar (offline CSV recording from simulator buffer)
+    let log_count = app.parity.datalog_frames.len();
+    let rec_active = app.parity.datalog_recording;
     let logger_card = bordered_card(
         "Datalogger",
         Column::nested("log_wrap")
@@ -538,18 +565,24 @@ pub fn telemetry_modal(
                             .text_style(sans_bold(10, k.secondary)),
                     )
                     .label(
-                        Label::themed("lh_pts", "100 pts (demo buffer)")
+                        Label::themed("lh_pts", app.parity.datalog_status.clone())
                             .text_style(mono(9, k.muted)),
                     ),
             )
             .row(
                 Row::new("log_btns")
                     .spacing(0, 6)
-                    .button(disabled_logger_btn("rec", "Record (F9)", k))
+                    .button(segmented_btn("rec", "Record (F9)", rec_active, false, k))
                     .width(Width::Content)
-                    .button(disabled_logger_btn("stop", "Stop Log", k))
+                    .button(segmented_btn("stop", "Stop Log", false, !rec_active, k))
                     .width(Width::Content)
-                    .button(disabled_logger_btn("exp_csv", "Export CSV", k))
+                    .button(segmented_btn(
+                        "exp_csv",
+                        "Export CSV",
+                        false,
+                        log_count == 0,
+                        k,
+                    ))
                     .width(Width::Content)
                     .button(disabled_logger_btn("exp_xdl", "Export XDL", k))
                     .width(Width::Content)
@@ -557,7 +590,20 @@ pub fn telemetry_modal(
                     .width(Width::Content)
                     .label(Label::themed("log_sp", ""))
                     .width(Width::flex(1))
-                    .card(badge_chip("ro_log", "READ-ONLY", k.elevated, k.muted))
+                    .card(badge_chip(
+                        "ro_log",
+                        if rec_active {
+                            "RECORDING"
+                        } else {
+                            "OFFLINE CSV"
+                        },
+                        if rec_active {
+                            k.danger_tint
+                        } else {
+                            k.elevated
+                        },
+                        if rec_active { k.danger } else { k.muted },
+                    ))
                     .width(Width::Content),
             ),
         k.surface,

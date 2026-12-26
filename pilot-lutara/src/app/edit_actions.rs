@@ -8,8 +8,8 @@ use lutara::Input;
 use lutara::{GridEvent, HexEvent, Role, TouchGesture, Ui, WindowAction};
 
 use super::{
-    AutotuneFilter, DiffSourceMode, EditFeedback, GlossaryCategory, GuideMode, ModalKind,
-    PendingDocumentAction, PilotApp, PilotTab,
+    AutotuneFilter, EditFeedback, GlossaryCategory, GuideMode, ModalKind, PendingDocumentAction,
+    PilotApp, PilotTab,
 };
 use crate::document::{EditError, EditOutcome};
 use crate::fixture::{PilotMapGridSource, PilotRomHexSource};
@@ -273,23 +273,7 @@ impl PilotApp {
             }
         }
         while let Some(gesture) = ui.take_gesture() {
-            if self.active_modal.is_some() {
-                continue;
-            }
-            if let TouchGesture::Pinch { delta, .. } = gesture {
-                if self.workspace_mode == super::WorkspaceMode::Full3D
-                    || self.workspace_mode == super::WorkspaceMode::Split3D
-                {
-                    let factor = f64::from((1.0 + delta).clamp(0.7, 1.4));
-                    self.surface_3d.zoom_by(factor);
-                    changed = true;
-                } else if self.workspace_mode == super::WorkspaceMode::FullWaveform
-                    || self.workspace_mode == super::WorkspaceMode::SplitWave
-                {
-                    let cmd = if delta > 0.0 { "zoom_in" } else { "zoom_out" };
-                    changed |= self.waveform.change(cmd, self.session.shadow().len());
-                }
-            }
+            changed |= self.handle_gesture(gesture);
         }
 
         if let Some(win_act) = self.pending_window_action.take() {
@@ -299,13 +283,49 @@ impl PilotApp {
         changed
     }
 
+    pub(crate) fn handle_gesture(&mut self, gesture: TouchGesture) -> bool {
+        if self.active_modal.is_some() {
+            return false;
+        }
+        if let TouchGesture::Pinch { delta, .. } = gesture {
+            if self.workspace_mode == super::WorkspaceMode::Full3D
+                || self.workspace_mode == super::WorkspaceMode::Split3D
+            {
+                let factor = f64::from((1.0 + delta).clamp(0.7, 1.4));
+                self.surface_3d.zoom_by(factor);
+                return true;
+            } else if self.workspace_mode == super::WorkspaceMode::FullWaveform
+                || self.workspace_mode == super::WorkspaceMode::SplitWave
+            {
+                let cmd = if delta > 0.0 { "zoom_in" } else { "zoom_out" };
+                return self.waveform.change(cmd, self.session.shadow().len());
+            }
+        }
+        false
+    }
+
     /// Dispatches one input through pointer observers, `Ui::dispatch`, app actions,
     /// and widget event draining (keeping cross-view state synchronized).
     #[cfg(test)]
     pub fn dispatch_and_sync(&mut self, ui: &mut Ui, input: Input<'_>) -> bool {
         let mut dirty = self.handle_pointer(input, ui);
-        if let Some(id) = ui.dispatch(input) {
-            dirty |= self.activate(id, ui);
+        let id = ui.dispatch(input);
+        let mut consumed_cmd = false;
+        if let Some(cmd) = ui.take_command_shortcut() {
+            consumed_cmd = true;
+            dirty |= self.handle_command_shortcut(cmd);
+        }
+        if let Some(sc) = ui.take_shortcut() {
+            consumed_cmd = true;
+            dirty |= self.handle_global_shortcut(sc);
+        }
+        if let Some(g) = ui.take_gesture() {
+            dirty |= self.handle_gesture(g);
+        }
+        if !consumed_cmd {
+            if let Some(id) = id {
+                dirty |= self.activate_no_rebuild(id, ui);
+            }
         }
         dirty |= self.drain_widget_events(ui);
         if dirty {
@@ -643,14 +663,6 @@ impl PilotApp {
                 }
                 false
             }
-            ("diff_source", "ds_session") => {
-                self.diff_source = DiffSourceMode::SessionShadow;
-                true
-            }
-            ("diff_source", "ds_donor") => {
-                self.diff_source = DiffSourceMode::DonorFixture;
-                true
-            }
             ("unsaved_actions", "stay_editing") => {
                 self.pending_discard = None;
                 self.pending_after_save = None;
@@ -678,7 +690,7 @@ impl PilotApp {
                 self.push_toast(super::ToastSeverity::Info, msg);
                 true
             }
-            (_, "flash_write" | "flash_erase" | "autotune_apply" | "ecu_write") => {
+            (_, "flash_write") => {
                 if let Err(err) = crate::document::DocumentSession::reject_hardware_write() {
                     let fb = EditFeedback::err(err.to_string());
                     self.matrix_feedback = Some(fb.clone());

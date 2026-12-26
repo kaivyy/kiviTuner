@@ -103,29 +103,6 @@ impl XdfValidationReport {
     }
 }
 
-/// Loads and validates an `.xdf` file from disk against `rom_bytes`.
-pub fn load_xdf_from_path(
-    path: &Path,
-    rom_bytes: &[u8],
-) -> Result<(Vec<MapDef>, XdfValidationReport), String> {
-    let meta =
-        fs::metadata(path).map_err(|e| format!("Cannot inspect '{}': {e}", path.display()))?;
-    if !meta.is_file() {
-        return Err(format!("'{}' is not a regular file", path.display()));
-    }
-    if meta.len() == 0 {
-        return Err("Definition file is empty (0 bytes)".to_owned());
-    }
-    if meta.len() > MAX_DEF_FILE_BYTES as u64 {
-        return Err(format!(
-            "Definition file exceeds {} MiB limit",
-            MAX_DEF_FILE_BYTES / (1024 * 1024)
-        ));
-    }
-    let bytes = fs::read(path).map_err(|e| format!("Failed reading '{}': {e}", path.display()))?;
-    parse_xdf_bytes_validated(&bytes, rom_bytes)
-}
-
 /// Parses and validates raw `.xdf` bytes directly via `kivi_defs::xdf`.
 pub fn parse_xdf_bytes_validated(
     bytes: &[u8],

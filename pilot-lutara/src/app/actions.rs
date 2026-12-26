@@ -4,6 +4,14 @@ use super::*;
 
 impl PilotApp {
     pub fn activate(&mut self, id: ElementId, ui: &mut Ui) -> bool {
+        let handled = self.activate_no_rebuild(id, ui);
+        if handled {
+            self.set_view(ui);
+        }
+        handled
+    }
+
+    pub fn activate_no_rebuild(&mut self, id: ElementId, ui: &mut Ui) -> bool {
         if let Some(next_offset) = ui.scroll_change(id) {
             let slot = match id.scope() {
                 "exp_list" => &mut self.explorer_scroll_px,
@@ -13,19 +21,16 @@ impl PilotApp {
             };
             *slot = next_offset.max(0);
             self.remember_view(ui);
-            self.set_view(ui);
             return true;
         }
         if let Some(change) = ui.take_text_change(id) {
             if self.handle_parity_text_change(id.scope(), id.key(), &change.value) {
                 self.remember_view(ui);
-                self.set_view(ui);
                 return true;
             }
             if let Some(handled) = self.handle_edit_text_change(id.scope(), id.key(), &change.value)
             {
                 self.remember_view(ui);
-                self.set_view(ui);
                 return handled;
             }
             let field = match (id.scope(), id.key()) {
@@ -68,7 +73,6 @@ impl PilotApp {
                 self.explorer_scroll_px = 0;
             }
             self.remember_view(ui);
-            self.set_view(ui);
             return true;
         }
 
@@ -141,7 +145,26 @@ impl PilotApp {
                     self.handle_file_action(scope, key, id.item())
                 }
             }
-            "flyout" | "filter_pop" | "cmd_palette_list" => self.handle_menu_command(key),
+            "flyout" | "filter_pop" => self.handle_menu_command(key),
+            "cmd_palette_list" => {
+                if key == "cmd_map_idx" {
+                    if let Some(idx) = id
+                        .item()
+                        .and_then(|v| usize::try_from(v.checked_sub(1)?).ok())
+                    {
+                        if idx < self.session.defs.len() && self.document.has_defs() {
+                            self.selected_map = idx;
+                            self.force_scalar_grid = false;
+                            self.active_modal = None;
+                            self.set_mode(WorkspaceMode::Table2D);
+                            return true;
+                        }
+                    }
+                    false
+                } else {
+                    self.handle_menu_command(key)
+                }
+            }
             "tab_strip" | "tab_item" => self.handle_tab_action(key, id.item()),
             "tab_actions" => match key {
                 "split_toggle" => {
@@ -220,15 +243,23 @@ impl PilotApp {
                 }
                 _ => false,
             },
-            "vb_outer" if key == "popout_workspace" => {
-                if self.document.has_rom() {
-                    let dv = DetachedView::for_workspace_mode(self.workspace_mode);
-                    self.pending_window_request = Some(lutara::WindowRequest::Open(dv.window_id()));
-                    true
-                } else {
-                    false
+            "vb_outer" => match key {
+                "popout_workspace" => {
+                    if self.document.has_rom() {
+                        let dv = DetachedView::for_workspace_mode(self.workspace_mode);
+                        self.pending_window_request =
+                            Some(lutara::WindowRequest::Open(dv.window_id()));
+                        true
+                    } else {
+                        false
+                    }
                 }
-            }
+                "toolkit" => {
+                    self.active_modal = Some(ModalKind::Toolkit);
+                    true
+                }
+                _ => false,
+            },
             "workspace_modes" => {
                 if key == "toolkit" {
                     self.active_modal = Some(ModalKind::Toolkit);
@@ -360,6 +391,34 @@ impl PilotApp {
                     false
                 }
             }
+            "explorer_title" if key == "create_map" => {
+                if self.document.has_rom() {
+                    self.open_map_properties_editor(true);
+                    true
+                } else {
+                    false
+                }
+            }
+            "matrix_analysis_row" if key == "checksum_tool" => {
+                self.workbench_tab = WorkbenchTab::Checksums;
+                self.active_modal = Some(ModalKind::Workbench);
+                true
+            }
+            "map_header_row" if key == "properties" => {
+                self.open_map_properties_editor(false);
+                true
+            }
+            "scalar_hdr" => match key {
+                "properties" => {
+                    self.open_map_properties_editor(false);
+                    true
+                }
+                "grid_view" => {
+                    self.force_scalar_grid = !self.force_scalar_grid;
+                    true
+                }
+                _ => false,
+            },
             "matrix_tools" => match key {
                 "display_mode" => {
                     self.display_mode = self.display_mode.next();
@@ -538,7 +597,7 @@ impl PilotApp {
                 }
             }
             "wave_tools" => self.waveform.change(key, self.session.shadow().len()),
-            "memory_filters" | "memory_rows" => {
+            "memory_filters" | "memory_rows" | "mm_hdr" => {
                 if let Some(idx) = id
                     .item()
                     .and_then(|i| usize::try_from(i.checked_sub(1)?).ok())
@@ -583,7 +642,7 @@ impl PilotApp {
                         self.right_dock = RightDock::Scanner;
                         true
                     }
-                    _ => false,
+                    _ => self.handle_parity_action(scope, key, ui),
                 }
             }
             "inspector_hdr"
@@ -711,13 +770,13 @@ impl PilotApp {
                 }
                 _ => false,
             },
+            "wb_scan_run" if key == "run_scan" => self.handle_parity_action(scope, key, ui),
             "toolkit_tabs"
             | "tk_actions"
             | "telemetry_controls"
             | "telemetry_mode"
             | "hero_right"
             | "wb_scan_opts"
-            | "wb_scan_run"
             | "wb_defs_fmt"
             | "wb_sim_mode"
             | "wb_cs_cov"
@@ -742,6 +801,7 @@ impl PilotApp {
                 }
                 "theme_btn" => {
                     self.dark_mode = !self.dark_mode;
+                    self.persist_workspace();
                     true
                 }
                 _ => false,
@@ -754,9 +814,6 @@ impl PilotApp {
             }
         };
 
-        if handled {
-            self.set_view(ui);
-        }
         handled
     }
 }

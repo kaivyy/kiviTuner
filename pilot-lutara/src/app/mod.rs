@@ -109,7 +109,6 @@ pub struct PilotApp {
     pub hex_feedback: Option<EditFeedback>,
     pub scalar_edit_input: String,
     pub scalar_feedback: Option<EditFeedback>,
-    pub last_grid_click: Option<(i32, i32, std::time::Instant)>,
     pub palette_query: String,
     pub scanner_tab: ScannerTab,
     pub scanner_sensitivity: u8,
@@ -254,7 +253,6 @@ impl PilotApp {
             hex_feedback: None,
             scalar_edit_input: init_matrix_input,
             scalar_feedback: None,
-            last_grid_click: None,
             session,
             other_docs: Vec::new(),
             doc_view_states: HashMap::new(),
@@ -390,14 +388,14 @@ impl PilotApp {
             .column(body)
     }
 
-    pub fn resize(&mut self, bounds: Rect, ui: &mut Ui) {
+    pub fn resize_no_rebuild(&mut self, bounds: Rect, ui: &mut Ui) -> bool {
         if bounds == self.bounds {
-            return;
+            return false;
         }
         self.remember_view(ui);
         self.bounds = bounds;
         self.open_menu = None;
-        self.set_view(ui);
+        true
     }
 
     pub fn viewport_size(&self) -> (u16, u16) {
@@ -406,49 +404,6 @@ impl PilotApp {
             r.saturating_sub(l).clamp(0, i32::from(u16::MAX)) as u16,
             b.saturating_sub(t).clamp(0, i32::from(u16::MAX)) as u16,
         )
-    }
-
-    #[allow(dead_code)]
-    pub fn definition_matches(&self, index: usize) -> bool {
-        let Some(def) = self.session.defs.get(index) else {
-            return false;
-        };
-        let cat_ok = self.category_filter.is_none_or(|c| {
-            self.session
-                .defs
-                .get(c)
-                .is_some_and(|cd| cd.category == def.category)
-        });
-        let dim_ok = match self.dim_filter {
-            DimFilter::All => true,
-            DimFilter::D2 => def.rows > 1 && def.cols > 1,
-            DimFilter::D1 => (def.rows == 1) ^ (def.cols == 1),
-            DimFilter::Scalar => def.rows == 1 && def.cols == 1,
-        };
-        let q_ok = self.find_map.split_whitespace().all(|term| {
-            let t = term.to_ascii_lowercase();
-            if let Some(rest) = t.strip_prefix("cat:") {
-                def.category.to_ascii_lowercase().contains(rest)
-            } else if let Some(rest) = t.strip_prefix("addr:") {
-                format!("0x{:04x}", def.address).contains(rest)
-            } else if let Some(rest) = t.strip_prefix("kind:") {
-                match rest {
-                    "2d" => def.rows > 1 && def.cols > 1,
-                    "1d" => (def.rows == 1) ^ (def.cols == 1),
-                    "1x1" | "scalar" => def.rows == 1 && def.cols == 1,
-                    "flag" => def.kind == kivi_defs::MapKind::Flag,
-                    _ => true,
-                }
-            } else if let Some(rest) = t.strip_prefix("unit:") {
-                def.scaling.unit.to_ascii_lowercase().contains(rest)
-            } else {
-                def.name.to_ascii_lowercase().contains(&t)
-                    || def.category.to_ascii_lowercase().contains(&t)
-                    || def.scaling.unit.to_ascii_lowercase().contains(&t)
-                    || format!("0x{:04x}", def.address).contains(&t)
-            }
-        });
-        cat_ok && dim_ok && q_ok
     }
 
     pub fn unique_categories(&self) -> &[(usize, String, usize)] {

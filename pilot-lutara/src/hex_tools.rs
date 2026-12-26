@@ -495,7 +495,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
             6,
         ))
         .custom(crate::waveform::rom_layout_card(
-            app.fixture.clone(),
+            app,
             range.0 as usize,
             range.1 as usize,
             app.document.has_defs(),

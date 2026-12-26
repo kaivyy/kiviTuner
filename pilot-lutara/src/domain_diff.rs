@@ -152,11 +152,9 @@ pub fn compare_sessions_for_multi_rom(
                     .shadow()
                     .read_value(off, def.dtype, def.endian)
                     .unwrap_or(0.0);
-                let target_map = kivi_core::memory_map::MemoryMap::new(
-                    target_bytes[off..off + elem_sz].to_vec(),
-                );
-                let raw_target = target_map
-                    .read_value(0, def.dtype, def.endian)
+                let raw_target = def
+                    .dtype
+                    .read_f64(&target_bytes[off..off + elem_sz], def.endian)
                     .unwrap_or(0.0);
                 let eng_b = kivi_defs::expr::evaluate_scaling(&def.scaling.equation, raw_base)
                     .unwrap_or(raw_base);

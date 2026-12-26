@@ -296,13 +296,17 @@ impl FlashSafetyPolicy {
         let mut chip_note = String::new();
         if let Some(cid) = jedec_chip_id {
             if let Ok(info) = describe_flash_target(cid) {
-                if let Some((i, _)) = info
-                    .blocks
-                    .iter()
-                    .enumerate()
-                    .find(|(_, b)| !is_block_write_safe(b))
-                {
-                    let _ = i; // Boot block protection noted explicitly below.
+                for (i, blk) in info.blocks.iter().enumerate() {
+                    let blk_start = u64::from(blk.start_address);
+                    let blk_end = blk_start.saturating_add(u64::from(blk.length));
+                    let touches_dirty = plan.iter().any(|s| {
+                        let s_start = u64::from(s.start_address);
+                        let s_end = s_start.saturating_add(s.length as u64);
+                        s.is_modified && s_start < blk_end && s_end > blk_start
+                    });
+                    if !is_block_write_safe(blk) && touches_dirty {
+                        return Err(FlashSafetyError::UnsafeBootBlock { index: i });
+                    }
                 }
                 let safe_cnt = info
                     .blocks
@@ -326,10 +330,7 @@ impl FlashSafetyPolicy {
 
 /// Firewall separating read-only diagnostics from write/security/control UDS SIDs.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct DiagFirewallPolicy {
-    #[allow(dead_code)]
-    pub allow_raw_diag_write: bool,
-}
+pub struct DiagFirewallPolicy;
 
 impl DiagFirewallPolicy {
     pub fn check_uds_sid(&self, sid: u8) -> Result<(), FlashSafetyError> {
@@ -431,14 +432,9 @@ impl FlightRecorder {
         self.frames.clear();
     }
 
-    #[allow(dead_code)]
-    pub fn recent(&self, limit: usize) -> Vec<&BusFrame> {
-        self.frames.iter().rev().take(limit).collect()
-    }
-
     pub fn to_asc(&self) -> String {
         let mut s = String::from(
-            "date Thu Dec 25 00:00:00 2026\nbase hex  timestamps absolute\n// kiviTuner offline simulator (redacted)\n",
+            "date 1970-01-01 00:00:00\nbase hex  timestamps absolute\n// kiviTuner offline simulator (redacted, deterministic header)\n",
         );
         for f in &self.frames {
             let secs = f.timestamp_ms as f64 / 1000.0;
@@ -454,11 +450,18 @@ impl FlightRecorder {
     pub fn to_jsonl(&self) -> String {
         let mut s = String::new();
         for f in &self.frames {
-            let esc = f.payload_redacted.replace('"', "\\\"");
-            s.push_str(&format!(
-                "{{\"seq\":{},\"t_ms\":{},\"dir\":\"{}\",\"id\":\"0x{:03X}\",\"proto\":\"{}\",\"payload\":\"{esc}\"}}\n",
-                f.seq, f.timestamp_ms, f.dir, f.arb_id, f.protocol
-            ));
+            let obj = serde_json::json!({
+                "seq": f.seq,
+                "t_ms": f.timestamp_ms,
+                "dir": f.dir,
+                "id": format!("0x{:03X}", f.arb_id),
+                "proto": f.protocol,
+                "payload": f.payload_redacted,
+            });
+            if let Ok(line) = serde_json::to_string(&obj) {
+                s.push_str(&line);
+                s.push('\n');
+            }
         }
         s
     }
@@ -689,7 +692,7 @@ impl Default for SimulatedTransport {
             mode: SimMode::Nominal,
             fault: SimFault::None,
             policy: FlashSafetyPolicy::default(),
-            firewall: DiagFirewallPolicy::default(),
+            firewall: DiagFirewallPolicy,
             recorder: FlightRecorder::default(),
             last_message: "Simulator idle. Physical hardware remains blocked.".to_owned(),
             terminal_input: "01 0C".to_owned(),

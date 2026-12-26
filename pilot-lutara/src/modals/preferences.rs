@@ -96,7 +96,13 @@ pub(super) fn preferences_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviToke
                             .spacing(0, 6)
                             .button(tint_btn("pref_prune", "Prune Missing", false, false, k))
                             .width(Width::Content)
-                            .button(tint_btn("pref_reset_layout", "Reset Layout", false, false, k))
+                            .button(tint_btn(
+                                "pref_reset_layout",
+                                "Reset Layout",
+                                false,
+                                false,
+                                k,
+                            ))
                             .width(Width::Content),
                     ),
             )
@@ -111,12 +117,33 @@ pub(super) fn preferences_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviToke
                     .card(badge_chip("p_ver", "schema v1", k.elevated, k.secondary))
                     .width(Width::Content),
             )
+            .row(
+                Row::new("pref_cs_confirm")
+                    .align(Align::Center)
+                    .justify(Justify::Between)
+                    .label(
+                        Label::themed("p_safe_lbl", "Require 2-step Checksum Repair Confirm")
+                            .text_style(sans_bold(10, k.ink)),
+                    )
+                    .button(segmented_btn(
+                        "pref_toggle_cs_confirm",
+                        if app.parity.confirm_checksum_repair {
+                            "Enabled"
+                        } else {
+                            "Single-click"
+                        },
+                        app.parity.confirm_checksum_repair,
+                        false,
+                        k,
+                    ))
+                    .width(Width::Content),
+            )
             .label(
                 Label::themed(
                     "p_safe",
-                    "Checksum repair confirmation: 2-step arm/confirm enforced. Physical ECU writes remain locked.",
+                    "Physical ECU writes remain unconditionally locked.",
                 )
-                .text_style(sans_bold(10, k.ok)),
+                .text_style(sans(10, k.ok)),
             ),
         k.bg,
         k.border_subtle,

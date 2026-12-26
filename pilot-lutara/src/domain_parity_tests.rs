@@ -274,9 +274,9 @@ fn domain_diff_address_gating_and_multi_rom_cross_session_compare() {
     assert!(!cmp.rows.is_empty());
     app.other_docs.push(other_doc);
     app.domain.diff_target_doc_id = Some(99);
-    let (_, changed, _, label) = app.compute_bindiff_view();
-    assert_eq!(changed, 1);
-    assert_eq!(label, "other-tune.bin");
+    let diff = app.compute_bindiff_view();
+    assert_eq!(diff.changed_bytes, 1);
+    assert_eq!(diff.target_label, "other-tune.bin");
 }
 
 #[test]

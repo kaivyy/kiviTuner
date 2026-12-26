@@ -90,7 +90,7 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
             (
                 "export_guard",
                 "Export / Save As...",
-                Some("Ctrl+Shift+O"),
+                Some("Ctrl+Shift+S"),
                 !app.document.has_rom(),
             ),
             ("open_preferences", "Preferences...", Some("Ctrl+,"), false),

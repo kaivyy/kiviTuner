@@ -70,7 +70,6 @@ pub struct DocumentSession {
     changed_offsets: Arc<HashSet<usize>>,
     pub(crate) changed_ranges: Vec<(usize, usize)>,
     diff_clusters: Vec<DiffCluster>,
-    pub(crate) last_dirty_ranges: Vec<(usize, usize)>,
 }
 
 impl DocumentSession {
@@ -115,7 +114,6 @@ impl DocumentSession {
             changed_offsets: Arc::new(HashSet::new()),
             changed_ranges: Vec::new(),
             diff_clusters: Vec::new(),
-            last_dirty_ranges: Vec::new(),
         }
     }
 
@@ -180,7 +178,6 @@ impl DocumentSession {
             changed_offsets: Arc::new(HashSet::new()),
             changed_ranges: Vec::new(),
             diff_clusters: Vec::new(),
-            last_dirty_ranges: Vec::new(),
         }
     }
 
@@ -264,11 +261,6 @@ impl DocumentSession {
 
     pub fn diff_clusters(&self) -> &[DiffCluster] {
         &self.diff_clusters
-    }
-
-    #[allow(dead_code)]
-    pub fn last_dirty_ranges(&self) -> &[(usize, usize)] {
-        &self.last_dirty_ranges
     }
 
     pub fn undo_status(&self) -> UndoStatus {
@@ -578,7 +570,6 @@ impl DocumentSession {
         if self.shadow.len() <= LAZY_HASH_THRESHOLD_BYTES {
             self.ensure_checksums();
         }
-        self.last_dirty_ranges = dirty_ranges.clone();
         self.revision = self.revision.saturating_add(1);
         EditOutcome::Applied {
             changed_bytes,

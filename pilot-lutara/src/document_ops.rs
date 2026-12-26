@@ -239,11 +239,10 @@ impl DocumentSession {
         if self.is_dirty() && self.shadow.len() <= LAZY_HASH_THRESHOLD_BYTES {
             self.ensure_checksums();
         }
-        self.last_dirty_ranges = coalesced;
         self.revision = self.revision.saturating_add(1);
         Ok(EditOutcome::Applied {
             changed_bytes,
-            dirty_ranges: self.last_dirty_ranges.clone(),
+            dirty_ranges: coalesced,
             label,
         })
     }
@@ -369,7 +368,6 @@ impl DocumentSession {
         self.shadow = self.original.clone();
         self.undo.clear();
         self.reset_diff_state_clean();
-        self.last_dirty_ranges.clear();
         self.revision = self.revision.saturating_add(1);
     }
 

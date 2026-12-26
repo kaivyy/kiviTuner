@@ -1,11 +1,9 @@
-use std::sync::Arc;
-
 use kivi_core::types::{DType, Endian};
 use lutara::prelude::*;
 use lutara::{Custom, Rect};
 
 use crate::app::PilotApp;
-use crate::fixture::{PilotFixture, SegmentClass};
+use crate::fixture::{MemorySegment, SegmentClass};
 use crate::icons;
 use crate::theme::{action_btn, mono, sans, sans_bold, segmented_btn};
 
@@ -104,9 +102,9 @@ fn envelope(
     }
 }
 
-/// Shared titled ROM Layout card used across Hex, Waveform, and Memory Map views.
+/// Shared titled ROM Layout card reading live `session` length, definitions, and segments.
 pub fn rom_layout_card(
-    fixture: Arc<PilotFixture>,
+    app: &PilotApp,
     start: usize,
     end: usize,
     show_defs: bool,
@@ -116,14 +114,59 @@ pub fn rom_layout_card(
 ) -> Custom {
     let k = crate::theme::tokens(dark);
     let height = if show_legend { 70u16 } else { 48u16 };
-    let mapped_bytes: usize = fixture
-        .defs
-        .iter()
-        .filter(|_| show_defs)
-        .map(|d| d.rows * d.cols * d.dtype.byte_size())
-        .sum();
-    let cal_bytes: usize = fixture
-        .segments
+    let total = app.session.shadow().len().max(1);
+    let use_fixture_segs = app.session.source_path.is_none()
+        && app.session.name == "synthetic-pilot.bin"
+        && app.session.shadow().len() == app.fixture.original.len();
+    let segments: Vec<MemorySegment> = if use_fixture_segs {
+        app.fixture.segments.clone()
+    } else if app.document.has_rom() {
+        let raw = app.session.shadow().as_slice();
+        let buckets = 16usize.min(raw.len()).max(1);
+        let step = raw.len().div_ceil(buckets).max(1);
+        (0..buckets)
+            .filter_map(|i| {
+                let s = i * step;
+                if s >= raw.len() {
+                    return None;
+                }
+                let e = (s + step).min(raw.len());
+                let sample_len = (e - s).min(256);
+                let sample = &raw[s..s + sample_len];
+                let class = if sample.iter().all(|&b| b == 0xFF || b == 0x00) {
+                    SegmentClass::Blank
+                } else {
+                    SegmentClass::Calibration
+                };
+                Some(MemorySegment {
+                    name: String::new(),
+                    class,
+                    start: s,
+                    end: e,
+                    entropy: 0.0,
+                    mapped_tables: 0,
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut mapped_bytes = 0usize;
+    let mut def_spans = Vec::new();
+    if show_defs {
+        let stride = (app.session.defs.len() / 256).max(1);
+        for (idx, d) in app.session.defs.iter().enumerate() {
+            let span = d
+                .rows
+                .saturating_mul(d.cols)
+                .saturating_mul(d.dtype.byte_size());
+            mapped_bytes = mapped_bytes.saturating_add(span);
+            if idx % stride == 0 && def_spans.len() < 256 {
+                def_spans.push((d.address, d.address.saturating_add(span)));
+            }
+        }
+    }
+    let cal_bytes: usize = segments
         .iter()
         .filter(|s| s.class == SegmentClass::Calibration)
         .map(|s| s.len())
@@ -170,13 +213,12 @@ pub fn rom_layout_card(
             let bar_w = (r - l - 20).max(1);
             let bar_t = t + 26;
             let bar_h = 10;
-            let total = fixture.original.len().max(1);
             let x_of =
                 |n: usize| bar_l + ((n.min(total) as u64 * bar_w as u64) / total as u64) as i32;
 
             ctx.scene
                 .rounded_rect(Rect::new(bar_l, bar_t, bar_w, bar_h), ctx.clip, 3, k.bg);
-            for seg in &fixture.segments {
+            for seg in &segments {
                 let sx0 = x_of(seg.start);
                 let sx1 = x_of(seg.end);
                 let c = match seg.class {
@@ -192,17 +234,14 @@ pub fn rom_layout_card(
                     c,
                 );
             }
-            if show_defs {
-                for def in &fixture.defs {
-                    let map_end = def.address + def.rows * def.cols * def.dtype.byte_size();
-                    let sx0 = x_of(def.address);
-                    let sx1 = x_of(map_end);
-                    ctx.scene.rect(
-                        Rect::new(sx0, bar_t, (sx1 - sx0).max(2), bar_h),
-                        ctx.clip,
-                        k.ok,
-                    );
-                }
+            for &(addr, map_end) in &def_spans {
+                let sx0 = x_of(addr);
+                let sx1 = x_of(map_end);
+                ctx.scene.rect(
+                    Rect::new(sx0, bar_t, (sx1 - sx0).max(2), bar_h),
+                    ctx.clip,
+                    k.ok,
+                );
             }
             // Active viewport marker overlay
             let vx0 = x_of(start);
@@ -600,7 +639,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
                     .label(Label::themed("wv_ll", ""))
                     .width(Width::Fixed(8))
                     .custom(rom_layout_card(
-                        app.fixture.clone(),
+                        app,
                         range.start,
                         range.end,
                         show_defs,

@@ -18,7 +18,8 @@ use kivi_defs::ecu_xml::parse_ecu_xml_for_rom;
 use kivi_defs::kivi_json::maps_to_json;
 use kivi_defs::model::{Definitions, MapDef, MapKind, Scaling};
 use kivi_defs::xdf_export::export_xdf_definitions;
-use kivi_formats::container::{frf_plaintext_kind, FrfPlaintext};
+use kivi_formats::container::{frf_plaintext_kind, FrfPlaintext, SgoContainer};
+use kivi_formats::odx_flash::parse_odx_flash;
 use kivi_formats::ols_project::{parse_ols, OlsMap};
 use kivi_formats::vbf::parse_vbf_segments;
 use kivi_scanner::a2l_parse::{parse_a2l, A2lCharacteristicType, A2lDocument, A2lRecordLayout};
@@ -667,28 +668,73 @@ pub fn inspect_oem_container_bytes(
                 extracted_rom: None,
             })
         }
-        "sgo" => Ok(ContainerSummary {
-            kind: "SGO".to_owned(),
-            file_name: name.to_owned(),
-            segments: 0,
-            total_bytes: bytes.len(),
-            detail: format!(
-                "SGO container inspected read-only ({} B; flashing disabled)",
-                bytes.len()
-            ),
-            extracted_rom: None,
-        }),
-        "odx" => Ok(ContainerSummary {
-            kind: "ODX".to_owned(),
-            file_name: name.to_owned(),
-            segments: 0,
-            total_bytes: bytes.len(),
-            detail: format!(
-                "ODX container inspected read-only ({} B; flashing disabled)",
-                bytes.len()
-            ),
-            extracted_rom: None,
-        }),
+        "sgo" => match SgoContainer::parse_sgo(bytes) {
+            Ok(sgo) => {
+                let total_block_bytes: usize = sgo.blocks.iter().map(|b| b.data.len()).sum();
+                Ok(ContainerSummary {
+                    kind: "SGO".to_owned(),
+                    file_name: name.to_owned(),
+                    segments: sgo.blocks.len(),
+                    total_bytes: total_block_bytes.max(bytes.len()),
+                    detail: format!(
+                        "SGO parsed read-only: {} block(s), {} payload B (flashing disabled)",
+                        sgo.blocks.len(),
+                        total_block_bytes
+                    ),
+                    extracted_rom: None,
+                })
+            }
+            Err(err) => Ok(ContainerSummary {
+                kind: "SGO".to_owned(),
+                file_name: name.to_owned(),
+                segments: 0,
+                total_bytes: bytes.len(),
+                detail: format!(
+                    "SGO inspected read-only ({} B; non-standard/opaque: {err})",
+                    bytes.len()
+                ),
+                extracted_rom: None,
+            }),
+        },
+        "odx" => match std::str::from_utf8(bytes).map(parse_odx_flash) {
+            Ok(Ok(odx)) => {
+                let total_block_bytes: usize = odx.flash_data.iter().map(|b| b.data.len()).sum();
+                Ok(ContainerSummary {
+                    kind: "ODX".to_owned(),
+                    file_name: name.to_owned(),
+                    segments: odx.data_blocks.len(),
+                    total_bytes: total_block_bytes.max(bytes.len()),
+                    detail: format!(
+                        "ODX parsed read-only: {} block(s), {} payload B (flashing disabled)",
+                        odx.data_blocks.len(),
+                        total_block_bytes
+                    ),
+                    extracted_rom: None,
+                })
+            }
+            Ok(Err(err)) => Ok(ContainerSummary {
+                kind: "ODX".to_owned(),
+                file_name: name.to_owned(),
+                segments: 0,
+                total_bytes: bytes.len(),
+                detail: format!(
+                    "ODX inspected read-only ({} B; parse note: {err})",
+                    bytes.len()
+                ),
+                extracted_rom: None,
+            }),
+            Err(_) => Ok(ContainerSummary {
+                kind: "ODX".to_owned(),
+                file_name: name.to_owned(),
+                segments: 0,
+                total_bytes: bytes.len(),
+                detail: format!(
+                    "ODX binary/non-UTF-8 container ({} B; flashing disabled)",
+                    bytes.len()
+                ),
+                extracted_rom: None,
+            }),
+        },
         other => Err(format!("Unsupported OEM container extension '.{other}'")),
     }
 }

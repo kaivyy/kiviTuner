@@ -1,6 +1,6 @@
 use kivi_defs::{evaluate_scaling, MapKind};
 use lutara::prelude::*;
-use lutara::{ButtonStyle, Card, CardStyle, Column, Icon, Label, Row, TextInput, Width};
+use lutara::{ButtonStyle, Card, Column, Icon, Label, Row, TextInput, Width};
 
 use crate::app::PilotApp;
 use crate::icons;
@@ -280,7 +280,6 @@ pub fn view(app: &PilotApp, width: u16, _height: u16) -> Column {
     } else {
         body = body.card(value_card).card(bitmask_card);
     }
-    let _ = CardStyle::default();
     body
 }
 

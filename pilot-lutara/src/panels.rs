@@ -41,10 +41,10 @@ fn kv_row(
 pub fn inspector(app: &PilotApp, height: u16) -> Card {
     let k = app.tokens();
     let s = &app.session;
-    let def = &s.defs[app.selected_map];
+    let def_opt = s.defs.get(app.selected_map);
     let undo = s.undo_status();
     let dirty = s.is_dirty();
-    let map_dirty = s.map_changed_cell_count(app.selected_map) > 0;
+    let map_dirty = def_opt.is_some() && s.map_changed_cell_count(app.selected_map) > 0;
     let crc_match = s.original_crc32() == s.shadow_crc32();
 
     let title_bar = Row::new("inspector_hdr")
@@ -128,53 +128,70 @@ pub fn inspector(app: &PilotApp, height: u16) -> Card {
         6,
     );
 
-    let kind_label = match def.kind {
-        MapKind::Table => "Table 2D",
-        MapKind::Function => "Curve 1D",
-        MapKind::Constant => "Scalar 1x1",
-        MapKind::Flag => "Bitmask 16b",
+    let map_card = if let Some(def) = def_opt {
+        let kind_label = match def.kind {
+            MapKind::Table => "Table 2D",
+            MapKind::Function => "Curve 1D",
+            MapKind::Constant => "Scalar 1x1",
+            MapKind::Flag => "Bitmask 16b",
+        };
+        bordered_card(
+            "SELECTED MAP",
+            Column::nested("im_col")
+                .spacing(4, 4)
+                .label(section_header("SELECTED MAP", k))
+                .label(Label::themed("im_name", &def.name).text_style(sans_bold(11, k.ink)))
+                .row(kv_row("im_cat", "Category", def.category.clone(), false, k))
+                .row(kv_row(
+                    "im_addr",
+                    "Address",
+                    format!("0x{:04X}", def.address),
+                    true,
+                    k,
+                ))
+                .row(kv_row(
+                    "im_dim",
+                    "Shape",
+                    format!("{} x {} ({kind_label})", def.rows, def.cols),
+                    true,
+                    k,
+                ))
+                .row(kv_row(
+                    "im_unit",
+                    "Unit",
+                    def.scaling.unit.clone(),
+                    false,
+                    k,
+                ))
+                .row(
+                    Row::new("inspector_map")
+                        .spacing(0, 6)
+                        .button(action_btn("view_hex", "View Hex", false, false, k))
+                        .width(Width::flex(1))
+                        .button(action_btn("map_props", "Props", false, false, k))
+                        .width(Width::flex(1)),
+                ),
+            k.bg,
+            k.border,
+            8,
+            6,
+        )
+    } else {
+        bordered_card(
+            "SELECTED MAP",
+            Column::nested("im_col")
+                .spacing(4, 4)
+                .label(section_header("SELECTED MAP", k))
+                .label(
+                    Label::themed("im_empty", "No map definitions loaded.")
+                        .text_style(sans(10, k.muted)),
+                ),
+            k.bg,
+            k.border,
+            8,
+            6,
+        )
     };
-    let map_card = bordered_card(
-        "SELECTED MAP",
-        Column::nested("im_col")
-            .spacing(4, 4)
-            .label(section_header("SELECTED MAP", k))
-            .label(Label::themed("im_name", &def.name).text_style(sans_bold(11, k.ink)))
-            .row(kv_row("im_cat", "Category", def.category.clone(), false, k))
-            .row(kv_row(
-                "im_addr",
-                "Address",
-                format!("0x{:04X}", def.address),
-                true,
-                k,
-            ))
-            .row(kv_row(
-                "im_dim",
-                "Shape",
-                format!("{} x {} ({kind_label})", def.rows, def.cols),
-                true,
-                k,
-            ))
-            .row(kv_row(
-                "im_unit",
-                "Unit",
-                def.scaling.unit.clone(),
-                false,
-                k,
-            ))
-            .row(
-                Row::new("inspector_map")
-                    .spacing(0, 6)
-                    .button(action_btn("view_hex", "View Hex", false, false, k))
-                    .width(Width::flex(1))
-                    .button(action_btn("map_props", "Props", false, false, k))
-                    .width(Width::flex(1)),
-            ),
-        k.bg,
-        k.border,
-        8,
-        6,
-    );
 
     let commits = app.active_commits();
     let mut ver_col = Column::nested("iv_col")
@@ -251,6 +268,23 @@ pub fn inspector(app: &PilotApp, height: u16) -> Card {
                 .button(action_btn("checkout_commit", "Load", false, false, k))
                 .width(Width::Content),
         );
+    }
+    if let Some(mgr) = app.domain.savepoints_by_doc.get(&s.doc_id) {
+        for (idx, sp) in mgr.list_savepoints().iter().rev().take(3).enumerate() {
+            ver_col = ver_col.row(
+                Row::new("inspector_sp")
+                    .keyed(idx as u64 + 1)
+                    .align(Align::Center)
+                    .spacing(0, 4)
+                    .label(
+                        Label::themed("sp_lbl", format!("SP: {}", sp.label))
+                            .text_style(mono(9, k.accent)),
+                    )
+                    .width(Width::flex(1))
+                    .button(action_btn("restore_sp", "Load", false, false, k))
+                    .width(Width::Content),
+            );
+        }
     }
     let versions_card = bordered_card("PROJECT VERSIONS", ver_col, k.bg, k.border, 8, 6);
 

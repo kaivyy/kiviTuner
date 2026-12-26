@@ -341,7 +341,7 @@ pub fn view(app: &PilotApp, width: u16, _height: u16) -> Column {
     Column::nested("memory_map_view")
         .spacing(0, 8)
         .custom(crate::waveform::rom_layout_card(
-            app.fixture.clone(),
+            app,
             0,
             total,
             app.document.has_defs(),

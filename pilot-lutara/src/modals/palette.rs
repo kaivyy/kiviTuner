@@ -139,6 +139,84 @@ pub(super) fn command_palette(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens
             }),
         );
     }
+    if shown < 7 && !q.is_empty() && app.document.has_defs() {
+        for (idx, def) in app.session.defs.iter().enumerate() {
+            if shown >= 7 {
+                break;
+            }
+            let addr_hex = format!("0x{:04x}", def.address);
+            if !def.name.to_ascii_lowercase().contains(&q)
+                && !def.category.to_ascii_lowercase().contains(&q)
+                && !addr_hex.contains(&q)
+            {
+                continue;
+            }
+            let selected = shown == 0;
+            shown += 1;
+            let row_key = (idx + 1) as u64;
+            list = list.card(
+                Card::new(
+                    &def.name,
+                    Column::nested("cp_card_col").keyed(row_key + 1000).row(
+                        Row::new("cp_row")
+                            .keyed(row_key + 1000)
+                            .align(Align::Center)
+                            .spacing(0, 8)
+                            .column(
+                                Column::nested("cmd_palette_list")
+                                    .keyed(row_key)
+                                    .spacing(0, 1)
+                                    .button(
+                                        Button::themed("cmd_map_idx", &def.name)
+                                            .variant(ButtonVariant::Ghost)
+                                            .size(ButtonSize::Compact)
+                                            .text_style(sans_bold(11, k.ink))
+                                            .style(ButtonStyle {
+                                                fill: Some(if selected {
+                                                    k.accent_tint
+                                                } else {
+                                                    k.surface
+                                                }),
+                                                foreground: Some(k.ink),
+                                                hover_fill: Some(k.elevated),
+                                                hover_foreground: Some(k.ink),
+                                                border_width: Some(0),
+                                                radius: Some(4),
+                                                padding: Some((4, 2)),
+                                                ..ButtonStyle::default()
+                                            }),
+                                    )
+                                    .label(
+                                        Label::themed("cp_cat", format!("Map · {}", def.category))
+                                            .text_style(sans(10, k.muted)),
+                                    ),
+                            )
+                            .width(Width::flex(1))
+                            .card(crate::theme::badge_chip(
+                                "cp_sc",
+                                &format!("0x{:04X}", def.address),
+                                k.elevated,
+                                k.accent,
+                            ))
+                            .width(Width::Content),
+                    ),
+                )
+                .style(CardStyle {
+                    fill: Some(if selected { k.accent_tint } else { k.surface }),
+                    border: Some(if selected {
+                        k.accent_border
+                    } else {
+                        k.border_subtle
+                    }),
+                    border_width: Some(1),
+                    radius: Some(6),
+                    padding: Some(6),
+                    elevation: Some(0),
+                    ..CardStyle::default()
+                }),
+            );
+        }
+    }
     if shown == 0 {
         list = list.label(
             Label::themed("cmd_empty", "No matching commands or calibration maps.")

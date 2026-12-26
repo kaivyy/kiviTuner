@@ -173,9 +173,7 @@ impl PilotApp {
     }
 
     pub fn prune_missing_recents(&mut self) -> usize {
-        let before = self.recent_files.len();
-        self.recent_files.retain(|p| p.is_file());
-        let removed = before.saturating_sub(self.recent_files.len());
+        let removed = crate::workspace_persist::prune_missing_paths(&mut self.recent_files);
         if removed > 0 {
             self.persist_workspace();
         }

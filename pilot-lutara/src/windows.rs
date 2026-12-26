@@ -13,6 +13,7 @@ use crate::app::{
 use crate::views::render_scene;
 
 type ResizeCb = Box<dyn FnMut(Rect, &mut Ui)>;
+type PointerCb = Box<dyn FnMut(lutara::Input<'_>, &mut Ui)>;
 
 /// Builds kiviTuner's unified global command shortcut table (Lutara 0.1.0-dev.8 `FB-3`).
 pub(crate) fn build_app_shortcuts() -> ShortcutMap {
@@ -42,19 +43,29 @@ pub(crate) fn build_app_shortcuts() -> ShortcutMap {
             "Search Maps",
             ShortcutChord::primary('f').expect("valid chord"),
         ))
+        .bind(ShortcutBinding::new(
+            "toggle_explorer",
+            "Toggle Map Explorer",
+            ShortcutChord::primary('b').expect("valid chord"),
+        ))
+        .bind(ShortcutBinding::new(
+            "preferences",
+            "Preferences",
+            ShortcutChord::primary(',').expect("valid chord"),
+        ))
         .bind(
             ShortcutBinding::new(
                 "palette",
                 "Command Palette",
                 ShortcutChord::primary('k').expect("valid chord"),
             )
-            .allow_while_editing(true)
-            .allow_in_modal(true),
+            .allow_while_editing(true),
         )
-        .bind(
-            ShortcutBinding::new("help", "How To Use", ShortcutChord::fn_key(1).expect("F1"))
-                .allow_in_modal(true),
-        )
+        .bind(ShortcutBinding::new(
+            "help",
+            "Keyboard Shortcuts",
+            ShortcutChord::fn_key(1).expect("F1"),
+        ))
         .bind(
             ShortcutBinding::new(
                 "undo",
@@ -79,6 +90,32 @@ pub(crate) fn build_app_shortcuts() -> ShortcutMap {
         )
 }
 
+fn chrome_state_from_ui(ui: &Ui) -> WindowChromeState {
+    let ws = ui.window_state();
+    WindowChromeState {
+        focused: ws.focused,
+        maximized: ws.maximized,
+        fullscreen: ws.fullscreen,
+    }
+}
+
+pub(crate) fn dispatch_shortcuts_first(a: &mut PilotApp, ui: &mut Ui) -> (bool, bool) {
+    let mut consumed_cmd = false;
+    let mut changed = false;
+    if let Some(cmd) = ui.take_command_shortcut() {
+        consumed_cmd = true;
+        changed |= a.handle_command_shortcut(cmd);
+    }
+    if let Some(sc) = ui.take_shortcut() {
+        consumed_cmd = true;
+        changed |= a.handle_global_shortcut(sc);
+    }
+    if let Some(g) = ui.take_gesture() {
+        changed |= a.handle_gesture(g);
+    }
+    (consumed_cmd, changed)
+}
+
 pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) -> io::Result<()> {
     let app = Rc::new(RefCell::new(pilot));
     let text = Rc::new(RefCell::new(text));
@@ -96,7 +133,7 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         if let Some(pos) = ui.window_position() {
             a.record_window_position(1, pos);
         }
-        a.resize(bounds, ui);
+        a.resize_no_rebuild(bounds, ui);
         a.set_measured_view(ui, &mut text_m_res.borrow_mut());
     };
 
@@ -104,9 +141,7 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
     let text_m_ptr = Rc::clone(&text);
     let mut main_pointer = move |input: lutara::Input<'_>, ui: &mut Ui| {
         let mut a = app_m_ptr.borrow_mut();
-        let ptr_changed = a.handle_pointer(input, ui);
-        let wid_changed = a.drain_widget_events(ui);
-        if ptr_changed || wid_changed {
+        if a.handle_pointer(input, ui) {
             a.set_measured_view(ui, &mut text_m_ptr.borrow_mut());
         }
     };
@@ -119,13 +154,19 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
             a.record_window_position(1, pos);
         }
         let drop_changed = a.handle_dropped_file(ui);
-        let act_changed = a.activate(id, ui);
+        let (consumed_cmd, sc_changed) = dispatch_shortcuts_first(&mut a, ui);
+        let act_changed = if consumed_cmd {
+            false
+        } else {
+            a.activate_no_rebuild(id, ui)
+        };
         let wid_changed = a.drain_widget_events(ui);
         let poll_changed = a.poll_file_loader();
         let scan_changed = a.poll_scanner_worker();
         let sim_changed = a.poll_hw_sim();
         let hash_changed = a.poll_hash_worker();
         if drop_changed
+            || sc_changed
             || act_changed
             || wid_changed
             || poll_changed
@@ -167,9 +208,14 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         let app_r = Rc::clone(&app);
         let text_r = Rc::clone(&text);
         tool_resizes.push(Box::new(move |bounds: Rect, ui: &mut Ui| {
-            let ws = WindowChromeState::default();
+            let ws = chrome_state_from_ui(ui);
             *slot_r.borrow_mut() = (bounds, ws);
-            let a = app_r.borrow();
+            let mut a = app_r.borrow_mut();
+            if let Some(pos) = ui.window_position() {
+                if let Some(win_id) = kind.tool_window_id() {
+                    a.record_window_position(win_id, pos);
+                }
+            }
             ui.set_measured_view(
                 a.standalone_modal_view(kind, bounds, ws),
                 &mut text_r.borrow_mut(),
@@ -182,6 +228,7 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
     // and authoritative DocumentSession (zero duplicated ROM buffers).
     let mut det_states = Vec::with_capacity(DETACHED_VIEWS.len());
     let mut det_resizes: Vec<ResizeCb> = Vec::with_capacity(DETACHED_VIEWS.len());
+    let mut det_pointers: Vec<PointerCb> = Vec::with_capacity(DETACHED_VIEWS.len());
     for &dv in &DETACHED_VIEWS {
         let [w, h] = dv.default_size();
         let slot = Rc::new(RefCell::new((
@@ -192,13 +239,30 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         let app_r = Rc::clone(&app);
         let text_r = Rc::clone(&text);
         det_resizes.push(Box::new(move |bounds: Rect, ui: &mut Ui| {
-            let ws = WindowChromeState::default();
+            let ws = chrome_state_from_ui(ui);
             *slot_r.borrow_mut() = (bounds, ws);
-            let a = app_r.borrow();
+            let mut a = app_r.borrow_mut();
+            if let Some(pos) = ui.window_position() {
+                a.record_window_position(dv.window_id(), pos);
+            }
             ui.set_measured_view(
                 a.standalone_detached_view(dv, bounds, ws),
                 &mut text_r.borrow_mut(),
             );
+        }));
+        let slot_ptr = Rc::clone(&slot);
+        let app_ptr = Rc::clone(&app);
+        let text_ptr = Rc::clone(&text);
+        det_pointers.push(Box::new(move |input: lutara::Input<'_>, ui: &mut Ui| {
+            let mut a = app_ptr.borrow_mut();
+            if a.handle_pointer(input, ui) {
+                let (bounds, _) = *slot_ptr.borrow();
+                let ws = chrome_state_from_ui(ui);
+                ui.set_measured_view(
+                    a.standalone_detached_view(dv, bounds, ws),
+                    &mut text_ptr.borrow_mut(),
+                );
+            }
         }));
         det_states.push(slot);
     }
@@ -225,6 +289,7 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         let size = kind.default_window_size();
         let init_bounds = Rect::new(0, 0, size[0] as i32, size[1] as i32);
         let mut ui = Ui::default();
+        ui.set_shortcuts(build_app_shortcuts());
         ui.set_measured_view(
             app.borrow()
                 .standalone_modal_view(kind, init_bounds, WindowChromeState::default()),
@@ -235,7 +300,12 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         let app_a = Rc::clone(&app);
         let text_a = Rc::clone(&text);
         let activate = Box::new(move |id: lutara::ElementId, ui: &mut Ui| {
-            if id.scope() == "modal_controls" {
+            let mut a = app_a.borrow_mut();
+            if let Some(pos) = ui.window_position() {
+                a.record_window_position(win_id, pos);
+            }
+            let (consumed_cmd, sc_changed) = dispatch_shortcuts_first(&mut a, ui);
+            if !consumed_cmd && id.scope() == "modal_controls" {
                 match id.key() {
                     "close" => return Some(WindowRequest::Close(win_id)),
                     "minimize" => ui.request_window_action(WindowAction::Minimize),
@@ -244,14 +314,20 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
                 }
                 return None;
             }
-            let mut a = app_a.borrow_mut();
-            let changed = a.activate(id, ui);
-            let (bounds, ws) = *slot_a.borrow();
+            let changed = if consumed_cmd {
+                false
+            } else {
+                a.activate_no_rebuild(id, ui)
+            };
+            let wid_changed = a.drain_widget_events(ui);
+            let (bounds, _) = *slot_a.borrow();
+            let ws = chrome_state_from_ui(ui);
+            *slot_a.borrow_mut() = (bounds, ws);
             ui.set_measured_view(
                 a.standalone_modal_view(kind, bounds, ws),
                 &mut text_a.borrow_mut(),
             );
-            changed.then_some(WindowRequest::Refresh(1))
+            (sc_changed || changed || wid_changed).then_some(WindowRequest::Refresh(1))
         });
 
         let slot_p = Rc::clone(slot);
@@ -280,15 +356,17 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         });
     }
 
-    for ((&dv, slot), resize_cb) in DETACHED_VIEWS
+    for (((&dv, slot), resize_cb), ptr_cb) in DETACHED_VIEWS
         .iter()
         .zip(det_states.iter())
         .zip(det_resizes.iter_mut())
+        .zip(det_pointers.iter_mut())
     {
         let win_id = dv.window_id();
         let size = dv.default_size();
         let init_bounds = Rect::new(0, 0, size[0] as i32, size[1] as i32);
         let mut ui = Ui::default();
+        ui.set_shortcuts(build_app_shortcuts());
         ui.set_measured_view(
             app.borrow()
                 .standalone_detached_view(dv, init_bounds, WindowChromeState::default()),
@@ -303,14 +381,21 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
             if let Some(pos) = ui.window_position() {
                 a.record_window_position(win_id, pos);
             }
-            let changed = a.activate(id, ui);
+            let (consumed_cmd, sc_changed) = dispatch_shortcuts_first(&mut a, ui);
+            let changed = if consumed_cmd {
+                false
+            } else {
+                a.activate_no_rebuild(id, ui)
+            };
             let wid_changed = a.drain_widget_events(ui);
-            let (bounds, ws) = *slot_a.borrow();
+            let (bounds, _) = *slot_a.borrow();
+            let ws = chrome_state_from_ui(ui);
+            *slot_a.borrow_mut() = (bounds, ws);
             ui.set_measured_view(
                 a.standalone_detached_view(dv, bounds, ws),
                 &mut text_a.borrow_mut(),
             );
-            (changed || wid_changed).then_some(WindowRequest::Refresh(1))
+            (sc_changed || changed || wid_changed).then_some(WindowRequest::Refresh(1))
         });
 
         let slot_p = Rc::clone(slot);
@@ -334,7 +419,7 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
             open: false,
             resize: &mut **resize_cb,
             activate,
-            pointer: None,
+            pointer: Some(&mut **ptr_cb),
             paint,
         });
     }

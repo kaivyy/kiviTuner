@@ -11,9 +11,13 @@ pub(super) fn bin_diff(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
     let f = &app.fixture;
     let is_other = app.domain.diff_target_doc_id.is_some();
     let is_session = !is_other && app.diff_source == DiffSourceMode::SessionShadow;
-    let (clusters, changed_bytes, target_bytes, target_label) = app.compute_bindiff_view();
-    let base_bytes = app.session.original().as_slice();
-    let base_len = base_bytes.len();
+    let diff = app.compute_bindiff_view();
+    let clusters = &diff.clusters;
+    let changed_bytes = diff.changed_bytes;
+    let max_delta = diff.max_delta;
+    let mean_delta = diff.mean_delta;
+    let target_label = &diff.target_label;
+    let base_len = app.session.original().len();
     let total_clusters = clusters.len();
     let count_2d = clusters.iter().filter(|c| c.kind.contains("2D")).count();
     let count_1d = clusters.iter().filter(|c| c.kind.contains("1D")).count();
@@ -21,21 +25,6 @@ pub(super) fn bin_diff(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
         .iter()
         .filter(|c| c.kind.contains("Scalar"))
         .count();
-
-    let mut max_delta = 0i32;
-    let mut sum_delta = 0i64;
-    for (&o, &m) in base_bytes.iter().zip(target_bytes.iter()) {
-        if o != m {
-            let d = (i32::from(m) - i32::from(o)).abs();
-            max_delta = max_delta.max(d);
-            sum_delta += i64::from(d);
-        }
-    }
-    let mean_delta = if changed_bytes > 0 {
-        sum_delta as f64 / changed_bytes as f64
-    } else {
-        0.0
-    };
 
     let kpi = Row::new("bd_kpi")
         .spacing(0, 8)

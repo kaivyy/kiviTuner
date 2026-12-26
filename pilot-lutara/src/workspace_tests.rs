@@ -308,3 +308,104 @@ fn fb1_fb2_fb3_published_dev8_adoption_in_pilot_app() {
     let _ = app.drain_widget_events(&mut ui);
     assert_eq!(app.active_modal, None);
 }
+
+#[test]
+fn shortcuts_modal_guard_empty_inspector_and_cached_bindiff() {
+    use crate::app::{Document, ModalKind};
+    use crate::panels::inspector;
+    use lutara::{ShortcutChord, TextEngine, Ui};
+
+    const JB: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
+    let mut engine = TextEngine::new(JB, "JetBrains Mono").expect("load font");
+    let mut app = PilotApp::new();
+    let mut ui = Ui::default();
+    ui.set_shortcuts(crate::windows::build_app_shortcuts());
+    app.set_measured_view(&mut ui, &mut engine);
+
+    // Unfocused Ctrl+K must consume the shortcut before activation so win_controls::close never fires.
+    let _ = ui.dispatch(Input::chord(
+        ShortcutChord::primary('k').expect("chord"),
+        KeyState::Down,
+    ));
+    let (consumed, changed) = crate::windows::dispatch_shortcuts_first(&mut app, &mut ui);
+    assert!(consumed && changed);
+    assert_eq!(app.active_modal, Some(ModalKind::CommandPalette));
+    assert!(app.pending_window_action.is_none());
+    app.set_measured_view(&mut ui, &mut engine);
+
+    // While a modal is active, Ctrl+O / Ctrl+S / Ctrl+F are blocked; Escape closes modal.
+    for ch in ['o', 's', 'f'] {
+        let _ = ui.dispatch(Input::chord(
+            ShortcutChord::primary(ch).expect("chord"),
+            KeyState::Down,
+        ));
+        let (c, chg) = crate::windows::dispatch_shortcuts_first(&mut app, &mut ui);
+        assert!(c && !chg);
+        assert_eq!(app.active_modal, Some(ModalKind::CommandPalette));
+    }
+    let _ = ui.dispatch(Input::chord(ShortcutChord::escape(), KeyState::Down));
+    let (c, chg) = crate::windows::dispatch_shortcuts_first(&mut app, &mut ui);
+    assert!(c && chg);
+    assert_eq!(app.active_modal, None);
+    app.set_measured_view(&mut ui, &mut engine);
+
+    // Ctrl+B toggles explorer, Ctrl+, opens Preferences, F1 opens Keyboard Shortcuts.
+    let explorer_before = app.explorer_open;
+    let _ = ui.dispatch(Input::chord(
+        ShortcutChord::primary('b').expect("chord"),
+        KeyState::Down,
+    ));
+    let _ = crate::windows::dispatch_shortcuts_first(&mut app, &mut ui);
+    assert_eq!(app.explorer_open, !explorer_before);
+    app.set_measured_view(&mut ui, &mut engine);
+
+    let _ = ui.dispatch(Input::chord(
+        ShortcutChord::primary(',').expect("chord"),
+        KeyState::Down,
+    ));
+    let _ = crate::windows::dispatch_shortcuts_first(&mut app, &mut ui);
+    assert_eq!(app.active_modal, Some(ModalKind::Preferences));
+    app.active_modal = None;
+    app.set_measured_view(&mut ui, &mut engine);
+
+    let _ = ui.dispatch(Input::chord(
+        ShortcutChord::fn_key(1).expect("F1"),
+        KeyState::Down,
+    ));
+    let _ = crate::windows::dispatch_shortcuts_first(&mut app, &mut ui);
+    assert_eq!(app.active_modal, Some(ModalKind::Shortcuts));
+    app.active_modal = None;
+
+    // wb_scan_run/run_scan unshadowed routes to parity handler and starts scanner_worker cleanly.
+    assert!(app.handle_parity_action("wb_scan_run", "run_scan", &mut ui));
+    app.domain.scanner_worker.cancel();
+
+    // Inspector must not panic when Document::Empty or Document::Rom has no definitions.
+    app.document = Document::Empty;
+    let _ = inspector(&app, 320);
+    app.document = Document::Rom;
+    let _ = inspector(&app, 320);
+
+    // Cached BinDiff returns the same Rc allocation on repeated calls without mutation.
+    app.document = Document::Defined;
+    let d1 = app.compute_bindiff_view();
+    let d2 = app.compute_bindiff_view();
+    assert!(std::rc::Rc::ptr_eq(&d1, &d2));
+
+    // SGO/ODX delegation produces honest read-only diagnostics on invalid payloads without panicking.
+    let dir = tmp_dir("containers");
+    let bad_sgo = dir.join("bad.sgo");
+    fs::write(&bad_sgo, b"not-a-valid-sgo").unwrap();
+    let sgo_sum = crate::formats_import::inspect_oem_container_from_path(&bad_sgo).unwrap();
+    assert_eq!(sgo_sum.kind, "SGO");
+    assert_eq!(sgo_sum.segments, 0);
+    assert!(sgo_sum.extracted_rom.is_none());
+    assert!(sgo_sum.detail.contains("non-standard/opaque"));
+    let bad_odx = dir.join("bad.odx");
+    fs::write(&bad_odx, b"<INVALID/>").unwrap();
+    let odx_sum = crate::formats_import::inspect_oem_container_from_path(&bad_odx).unwrap();
+    assert_eq!(odx_sum.kind, "ODX");
+    assert_eq!(odx_sum.segments, 0);
+    assert!(odx_sum.extracted_rom.is_none());
+    let _ = fs::remove_dir_all(&dir);
+}

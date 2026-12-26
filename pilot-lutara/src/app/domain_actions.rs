@@ -2,8 +2,10 @@
 //!
 //! Keeps `actions.rs`, `file_actions.rs`, and `app/mod.rs` compact and under 1,000 LOC.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kivi_checksum::xdf_checksum::XdfChecksumSpec;
@@ -17,7 +19,10 @@ use crate::checksum_engine::{
     repair_session_checksums_shadow_only, verify_session_checksums, ChecksumAuditSnapshot,
 };
 use crate::document::{DocumentSession, EditOutcome};
-use crate::domain_diff::{compute_domain_diff, regions_to_diff_clusters};
+use crate::domain_diff::{
+    compare_sessions_for_multi_rom, compute_domain_diff, regions_to_diff_clusters,
+    MultiRomMatrixDiff,
+};
 use crate::fixture::DiffCluster;
 use crate::formats_import::ContainerSummary;
 use crate::hex_srec::FirmwareImage;
@@ -28,6 +33,55 @@ use crate::project_bundle::{
 use crate::scanner_engine::{
     promote_candidate_to_session, AsyncScannerWorker, DomainScanCandidate,
 };
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BinDiffCacheKey {
+    base_doc_id: u64,
+    base_revision: u64,
+    base_len: usize,
+    target_doc_id: Option<u64>,
+    target_revision: u64,
+    target_len: usize,
+    donor: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MultiRomCacheKey {
+    base_doc_id: u64,
+    base_revision: u64,
+    base_defs_rev: u64,
+    map_idx: usize,
+    target_doc_id: Option<u64>,
+    target_revision: u64,
+    target_len: usize,
+}
+
+/// Cached zero-copy BinDiff view summary avoiding per-frame full-ROM cloning.
+pub struct CachedBinDiff {
+    pub clusters: Vec<DiffCluster>,
+    pub changed_bytes: usize,
+    pub max_delta: i32,
+    pub mean_delta: f64,
+    pub target_label: String,
+}
+
+fn summarize_byte_deltas(base: &[u8], target: &[u8], changed_bytes: usize) -> (i32, f64) {
+    let mut max_delta = 0i32;
+    let mut sum_delta = 0i64;
+    for (&o, &m) in base.iter().zip(target.iter()) {
+        if o != m {
+            let d = (i32::from(m) - i32::from(o)).abs();
+            max_delta = max_delta.max(d);
+            sum_delta += i64::from(d);
+        }
+    }
+    let mean_delta = if changed_bytes > 0 {
+        sum_delta as f64 / changed_bytes as f64
+    } else {
+        0.0
+    };
+    (max_delta, mean_delta)
+}
 
 /// Offline domain parity state attached to [`PilotApp`].
 pub struct DomainParityState {
@@ -43,6 +97,8 @@ pub struct DomainParityState {
     pub diff_target_doc_id: Option<u64>,
     pub last_container_summary: Option<ContainerSummary>,
     pub checkpoint_note: String,
+    bindiff_cache: RefCell<Option<(BinDiffCacheKey, Rc<CachedBinDiff>)>>,
+    multi_rom_cache: RefCell<Option<(MultiRomCacheKey, Rc<MultiRomMatrixDiff>)>>,
 }
 
 impl Default for DomainParityState {
@@ -60,6 +116,8 @@ impl Default for DomainParityState {
             diff_target_doc_id: None,
             last_container_summary: None,
             checkpoint_note: String::new(),
+            bindiff_cache: RefCell::new(None),
+            multi_rom_cache: RefCell::new(None),
         }
     }
 }
@@ -105,68 +163,172 @@ impl PilotApp {
             .unwrap_or(&[])
     }
 
-    /// Computes live `kivi-diff` clusters for BinDiff modal across Session, Donor, or second open doc.
-    pub fn compute_bindiff_view(&self) -> (Vec<DiffCluster>, usize, Vec<u8>, String) {
+    /// Computes and caches zero-copy `kivi-diff` clusters for BinDiff without cloning target ROMs.
+    pub fn compute_bindiff_view(&self) -> Rc<CachedBinDiff> {
         let base = self.session.original().as_slice();
-        if let Some(target_id) = self.domain.diff_target_doc_id {
-            if let Some(other) = self.other_docs.iter().find(|d| d.doc_id == target_id) {
-                let target = other.shadow().as_slice();
-                if let Ok((regions, _)) =
-                    compute_domain_diff(base, target, None, None, DEFAULT_MAX_GAP)
-                {
-                    let changed: usize = regions.iter().map(|r| r.changed_byte_count).sum();
-                    let clusters =
-                        regions_to_diff_clusters(base, target, &regions, &self.session.defs);
-                    return (clusters, changed, target.to_vec(), other.name.clone());
-                }
+        let other = self
+            .domain
+            .diff_target_doc_id
+            .and_then(|id| self.other_docs.iter().find(|d| d.doc_id == id));
+        let key = if let Some(doc) = other {
+            BinDiffCacheKey {
+                base_doc_id: self.session.doc_id,
+                base_revision: self.session.defs_revision,
+                base_len: base.len(),
+                target_doc_id: Some(doc.doc_id),
+                target_revision: doc.revision,
+                target_len: doc.shadow().len(),
+                donor: false,
+            }
+        } else {
+            match self.diff_source {
+                super::DiffSourceMode::SessionShadow => BinDiffCacheKey {
+                    base_doc_id: self.session.doc_id,
+                    base_revision: self.session.revision,
+                    base_len: base.len(),
+                    target_doc_id: Some(self.session.doc_id),
+                    target_revision: self.session.defs_revision,
+                    target_len: self.session.shadow().len(),
+                    donor: false,
+                },
+                super::DiffSourceMode::DonorFixture => BinDiffCacheKey {
+                    base_doc_id: self.session.doc_id,
+                    base_revision: self.session.defs_revision,
+                    base_len: base.len(),
+                    target_doc_id: None,
+                    target_revision: 0,
+                    target_len: self.fixture.modified.len(),
+                    donor: true,
+                },
+            }
+        };
+        if let Some((cached_key, cached)) = self.domain.bindiff_cache.borrow().as_ref() {
+            if cached_key == &key {
+                return Rc::clone(cached);
             }
         }
-        match self.diff_source {
-            super::DiffSourceMode::SessionShadow => {
-                let target = self.session.shadow().as_slice();
-                if let Ok((regions, _)) =
-                    compute_domain_diff(base, target, None, None, DEFAULT_MAX_GAP)
-                {
-                    let changed: usize = regions.iter().map(|r| r.changed_byte_count).sum();
+        let result = if let Some(doc) = other {
+            let target = doc.shadow().as_slice();
+            match compute_domain_diff(base, target, None, None, DEFAULT_MAX_GAP) {
+                Ok((regions, _)) => {
+                    let changed_bytes: usize = regions.iter().map(|r| r.changed_byte_count).sum();
                     let clusters =
                         regions_to_diff_clusters(base, target, &regions, &self.session.defs);
-                    return (
+                    let (max_delta, mean_delta) =
+                        summarize_byte_deltas(base, target, changed_bytes);
+                    CachedBinDiff {
                         clusters,
-                        changed,
-                        target.to_vec(),
-                        format!("{} (shadow)", self.session.name),
-                    );
+                        changed_bytes,
+                        max_delta,
+                        mean_delta,
+                        target_label: doc.name.clone(),
+                    }
                 }
-                (
-                    self.session.diff_clusters().to_vec(),
-                    self.session.changed_byte_count(),
-                    target.to_vec(),
-                    self.session.name.clone(),
-                )
+                Err(_) => CachedBinDiff {
+                    clusters: Vec::new(),
+                    changed_bytes: 0,
+                    max_delta: 0,
+                    mean_delta: 0.0,
+                    target_label: doc.name.clone(),
+                },
             }
-            super::DiffSourceMode::DonorFixture => {
-                let target = self.fixture.modified.as_slice();
-                if let Ok((regions, _)) =
-                    compute_domain_diff(base, target, None, None, DEFAULT_MAX_GAP)
-                {
-                    let changed: usize = regions.iter().map(|r| r.changed_byte_count).sum();
-                    let clusters =
-                        regions_to_diff_clusters(base, target, &regions, &self.session.defs);
-                    return (
+        } else {
+            match self.diff_source {
+                super::DiffSourceMode::SessionShadow => {
+                    let target = self.session.shadow().as_slice();
+                    let (clusters, changed_bytes) =
+                        match compute_domain_diff(base, target, None, None, DEFAULT_MAX_GAP) {
+                            Ok((regions, _)) => {
+                                let ch: usize = regions.iter().map(|r| r.changed_byte_count).sum();
+                                let cl = regions_to_diff_clusters(
+                                    base,
+                                    target,
+                                    &regions,
+                                    &self.session.defs,
+                                );
+                                (cl, ch)
+                            }
+                            Err(_) => (
+                                self.session.diff_clusters().to_vec(),
+                                self.session.changed_byte_count(),
+                            ),
+                        };
+                    let (max_delta, mean_delta) =
+                        summarize_byte_deltas(base, target, changed_bytes);
+                    CachedBinDiff {
                         clusters,
-                        changed,
-                        target.to_vec(),
-                        "Donor Fixture".to_owned(),
-                    );
+                        changed_bytes,
+                        max_delta,
+                        mean_delta,
+                        target_label: format!("{} (shadow)", self.session.name),
+                    }
                 }
-                (
-                    self.fixture.diff_clusters.clone(),
-                    self.fixture.modified_byte_count,
-                    target.to_vec(),
-                    "Donor Fixture".to_owned(),
-                )
+                super::DiffSourceMode::DonorFixture => {
+                    let target = self.fixture.modified.as_slice();
+                    let (clusters, changed_bytes) =
+                        match compute_domain_diff(base, target, None, None, DEFAULT_MAX_GAP) {
+                            Ok((regions, _)) => {
+                                let ch: usize = regions.iter().map(|r| r.changed_byte_count).sum();
+                                let cl = regions_to_diff_clusters(
+                                    base,
+                                    target,
+                                    &regions,
+                                    &self.session.defs,
+                                );
+                                (cl, ch)
+                            }
+                            Err(_) => (
+                                self.fixture.diff_clusters.clone(),
+                                self.fixture.modified_byte_count,
+                            ),
+                        };
+                    let (max_delta, mean_delta) =
+                        summarize_byte_deltas(base, target, changed_bytes);
+                    CachedBinDiff {
+                        clusters,
+                        changed_bytes,
+                        max_delta,
+                        mean_delta,
+                        target_label: "Donor Fixture".to_owned(),
+                    }
+                }
+            }
+        };
+        let rc = Rc::new(result);
+        *self.domain.bindiff_cache.borrow_mut() = Some((key, Rc::clone(&rc)));
+        rc
+    }
+
+    /// Computes and caches the bounded 6x8 Multi-ROM matrix delta preview.
+    pub fn compute_multi_rom_view(
+        &self,
+        target_bytes: &[u8],
+        target_name: &str,
+        target_doc_id: Option<u64>,
+        target_revision: u64,
+    ) -> Rc<MultiRomMatrixDiff> {
+        let key = MultiRomCacheKey {
+            base_doc_id: self.session.doc_id,
+            base_revision: self.session.revision,
+            base_defs_rev: self.session.defs_revision,
+            map_idx: self.selected_map,
+            target_doc_id,
+            target_revision,
+            target_len: target_bytes.len(),
+        };
+        if let Some((cached_key, cached)) = self.domain.multi_rom_cache.borrow().as_ref() {
+            if cached_key == &key {
+                return Rc::clone(cached);
             }
         }
+        let rc = Rc::new(compare_sessions_for_multi_rom(
+            &self.session,
+            target_bytes,
+            target_name,
+            self.selected_map,
+        ));
+        *self.domain.multi_rom_cache.borrow_mut() = Some((key, Rc::clone(&rc)));
+        rc
     }
 
     /// Polls the bounded offline scanner worker without triggering idle redraws.
@@ -366,16 +528,35 @@ impl PilotApp {
                 }
                 false
             }
+            ("inspector_sp", "restore_sp") => {
+                if let Some(rev_idx) = item.and_then(|v| usize::try_from(v.checked_sub(1)?).ok()) {
+                    let sp_id = self
+                        .domain
+                        .savepoints_by_doc
+                        .get(&self.session.doc_id)
+                        .and_then(|mgr| {
+                            let list = mgr.list_savepoints();
+                            list.iter().rev().nth(rev_idx).map(|sp| sp.id.clone())
+                        });
+                    if let Some(id) = sp_id {
+                        self.restore_named_savepoint(&id);
+                        return true;
+                    }
+                }
+                false
+            }
             ("inspector_csum", "repair_shadow")
             | ("save_as_actions", "repair_shadow")
             | ("cs_c_b", "repair") => {
-                // Explicit two-step confirmation before mutating shadow RAM checksums.
+                // Respect user preference for 2-step arm/confirm before mutating shadow RAM checksums.
                 let target = self
                     .domain
                     .checksum_repair_armed
                     .clone()
                     .unwrap_or_else(|| "auto".to_owned());
-                if self.domain.checksum_repair_armed.is_some() {
+                if !self.parity.confirm_checksum_repair
+                    || self.domain.checksum_repair_armed.is_some()
+                {
                     self.domain.checksum_repair_armed = None;
                     let algo = (target != "auto").then_some(target.as_str());
                     self.repair_active_checksums_shadow(algo);
@@ -553,7 +734,6 @@ impl PilotApp {
         }
     }
 
-    #[allow(dead_code)]
     pub fn restore_named_savepoint(&mut self, sp_id: &str) {
         let Some(mgr) = self.domain.savepoints_by_doc.get(&self.session.doc_id) else {
             self.file_feedback = Some(EditFeedback::err("No savepoints for active document"));

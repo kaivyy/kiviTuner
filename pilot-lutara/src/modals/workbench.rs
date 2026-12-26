@@ -110,7 +110,12 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
         .spacing(0, 8)
         .label(Label::themed("wb_title", "Calibration Workbench").text_style(sans_bold(13, k.ink)))
         .width(Width::Content)
-        .card(badge_chip("wb_rom", "ROM 64.0 KiB", k.elevated, k.muted))
+        .card(badge_chip(
+            "wb_rom",
+            &format!("ROM {:.1} KiB", app.session.shadow().len() as f64 / 1024.0),
+            k.elevated,
+            k.muted,
+        ))
         .width(Width::Content);
     let header = modal_header_row(ctx, lead, None, k);
 
@@ -167,9 +172,10 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
 
     let content = match app.workbench_tab {
         WorkbenchTab::BlindScan => {
+            let live_cands = &app.domain.scanner_results;
             let mut results = Column::nested("wb_scan_rows").spacing(0, 4);
-            if wb.scan_ran {
-                for (i, c) in f.scan_candidates.iter().take(6).enumerate() {
+            if !live_cands.is_empty() {
+                for (i, c) in live_cands.iter().take(6).enumerate() {
                     let row = Row::new("wb_cand_row")
                         .keyed(i as u64 + 1)
                         .align(Align::Center)
@@ -197,6 +203,11 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                         .width(Width::Content);
                     results = results.row(row);
                 }
+            } else {
+                results = results.label(
+                    Label::themed("wb_scan_empty", &app.domain.scanner_status)
+                        .text_style(sans(10, k.muted)),
+                );
             }
             Column::nested("wb_blind_col")
                 .spacing(0, 10)
@@ -250,8 +261,8 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                                     Label::themed(
                                         "t",
                                         format!(
-                                            "Detected Candidates ({} unmapped regions)",
-                                            f.scan_candidates.len()
+                                            "Detected Candidates ({} live offline)",
+                                            live_cands.len()
                                         ),
                                     )
                                     .text_style(sans_bold(11, k.ink)),
@@ -297,7 +308,10 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                             .label(
                                 Label::themed(
                                     "ed_lbl",
-                                    format!("Export Active Definitions ({} maps)", f.defs.len()),
+                                    format!(
+                                        "Export Active Definitions ({} maps)",
+                                        app.session.defs.len()
+                                    ),
                                 )
                                 .text_style(sans(11, k.secondary)),
                             )
@@ -362,7 +376,7 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                                 format!(
                                     "Active format: {}  |  {} loaded definitions  |  {} indexed cells",
                                     fmts[wb.def_format.min(8)],
-                                    f.defs.len(),
+                                    app.session.defs.len(),
                                     f.entries.len()
                                 ),
                             )
@@ -459,7 +473,7 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                             .label(
                                 Label::themed(
                                     "ps",
-                                    format!("Source definitions: {}", f.defs.len()),
+                                    format!("Source definitions: {}", app.session.defs.len()),
                                 )
                                 .text_style(mono(10, k.muted)),
                             ),

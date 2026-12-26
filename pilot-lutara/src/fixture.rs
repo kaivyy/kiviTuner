@@ -99,10 +99,6 @@ pub struct DiffCluster {
 #[derive(Clone, Debug)]
 pub struct ScanCandidate {
     pub address: usize,
-    pub rows: usize,
-    pub cols: usize,
-    pub confidence: u8,
-    pub label: String,
 }
 
 pub struct PilotFixture {
@@ -565,19 +561,8 @@ pub(crate) fn analyze_diff_clusters(
 fn build_scan_candidates(defs: &[MapDef]) -> Vec<ScanCandidate> {
     defs.iter()
         .take(5)
-        .enumerate()
-        .map(|(idx, def)| ScanCandidate {
+        .map(|def| ScanCandidate {
             address: def.address,
-            rows: def.rows,
-            cols: def.cols,
-            confidence: match idx {
-                0 => 96,
-                1 => 93,
-                2 => 89,
-                3 => 86,
-                _ => 78,
-            },
-            label: def.name.clone(),
         })
         .collect()
 }

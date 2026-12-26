@@ -107,9 +107,9 @@ pub(super) fn explorer(app: &PilotApp, height: u16, k: KiviTokens) -> Card {
         .width(Width::flex(1))
         .button(explorer_icon_btn(
             "create_map",
-            "Create new map (disabled in read-only pilot)",
+            "Create new map definition",
             icons::plus(13),
-            true,
+            !app.document.has_rom(),
             k,
         ))
         .width(Width::Fixed(24));

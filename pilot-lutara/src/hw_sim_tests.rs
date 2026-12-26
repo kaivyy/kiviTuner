@@ -57,7 +57,7 @@ fn hw_sim_blocks_all_physical_transports_and_writes() {
 
 #[test]
 fn hw_sim_diag_firewall_blocks_write_and_security_sids() {
-    let fw = DiagFirewallPolicy::default();
+    let fw = DiagFirewallPolicy;
     for allowed in [0x01u8, 0x03, 0x09, 0x22] {
         assert_eq!(fw.check_uds_sid(allowed), Ok(()));
     }
@@ -182,4 +182,31 @@ fn flight_recorder_redacts_pii_bounds_ring_and_exports_atomically() {
     assert!(rec.export_jsonl_atomic(&jsonl_path, true).expect("jsonl") > 0);
     let _ = std::fs::remove_file(&asc_path);
     let _ = std::fs::remove_file(&jsonl_path);
+
+    // JSONL export must escape quotes and sanitize newlines cleanly.
+    let mut esc_rec = FlightRecorder::default();
+    esc_rec.record("TX", 0x7E0, "SIM", "say \"hi\"\nline2");
+    let line = esc_rec.to_jsonl();
+    let parsed: serde_json::Value = serde_json::from_str(line.trim()).expect("valid JSONL line");
+    assert_eq!(parsed["payload"], "say \"hi\" line2");
+}
+
+#[test]
+fn hw_sim_dry_run_rejects_dirty_boot_block_overlap() {
+    // Intel 28F200BX (0x0089_2274) has a protected Boot block at 0x00000..0x04000 (index 0).
+    let orig = vec![0xAAu8; 256 * 1024];
+    let mut shadow = orig.clone();
+    shadow[0x0010] = 0x55;
+    let state = ConnectionState::Connected(crate::hw_sim::EcuIdentity::synthetic(orig.len()));
+    let policy = FlashSafetyPolicy::default();
+    assert_eq!(
+        policy.check_dry_run_plan(&state, 13_400, &orig, &shadow, Some(0x0089_2274)),
+        Err(FlashSafetyError::UnsafeBootBlock { index: 0 })
+    );
+    // Clean boot block with edit in Calibration region (0x08000..) passes dry-run.
+    let mut cal_shadow = orig.clone();
+    cal_shadow[0x08100] = 0x55;
+    assert!(policy
+        .check_dry_run_plan(&state, 13_400, &orig, &cal_shadow, Some(0x0089_2274))
+        .is_ok());
 }

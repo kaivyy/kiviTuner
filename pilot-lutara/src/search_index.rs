@@ -113,11 +113,6 @@ impl DefinitionIndex {
         self.entries.len()
     }
 
-    #[allow(dead_code)]
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
     /// Returns memoized matching definition indices for the active query & filters.
     pub fn query(
         &mut self,

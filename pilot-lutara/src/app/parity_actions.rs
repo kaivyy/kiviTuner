@@ -2,14 +2,17 @@
 //! editable Map Properties / New Map, Workbench live offline tools, AFR Auto-Tune,
 //! JEDEC silicon lookup, TSV clipboard, and Phase 6B-6A simulated hardware controls.
 
+use std::collections::VecDeque;
+
 use kivi_core::types::{DType, Endian};
 use kivi_defs::map_ops::SelectionEditOp;
 use kivi_defs::model::{MapDef, MapKind, Scaling};
 use lutara::{Key, Ui};
 
 use super::{Document, EditFeedback, ModalKind, PilotApp, PilotTab};
+use crate::file_save::write_bytes_atomic;
 use crate::formats_import::{export_defs_to_json_atomic, export_defs_to_xdf_atomic};
-use crate::hw_sim::{SimFault, TransportKind};
+use crate::hw_sim::{SimFault, SimTelemetryTick, TransportKind};
 use crate::offline_tools::{
     analyze_autotune_offline, decode_vin_iso3779, format_selection_tsv, lookup_jedec_silicon,
     parse_selection_tsv, run_auto_port_summary, run_dtc_scan, run_ecu_fingerprint,
@@ -100,7 +103,13 @@ pub struct ParityState {
     pub jedec_result: String,
     pub confirm_checksum_repair: bool,
     pub hw_sim: crate::hw_sim::SimulatedTransport,
+    pub last_sim_tick: Option<SimTelemetryTick>,
+    pub datalog_recording: bool,
+    pub datalog_frames: VecDeque<SimTelemetryTick>,
+    pub datalog_status: String,
 }
+
+pub const MAX_DATALOG_FRAMES: usize = 512;
 
 impl Default for ParityState {
     fn default() -> Self {
@@ -117,6 +126,10 @@ impl Default for ParityState {
             jedec_result: String::new(),
             confirm_checksum_repair: true,
             hw_sim: crate::hw_sim::SimulatedTransport::default(),
+            last_sim_tick: None,
+            datalog_recording: false,
+            datalog_frames: VecDeque::new(),
+            datalog_status: "Idle (bounded 512-frame offline buffer)".to_owned(),
         }
     }
 }
@@ -352,15 +365,14 @@ impl PilotApp {
                 self.apply_global_edit_result(res);
                 true
             }
-            Key::Copy if self.active_modal.is_none() && self.document.has_defs() => {
-                let _ = self.copy_matrix_selection_tsv();
-                true
-            }
             _ => false,
         }
     }
 
     pub(crate) fn handle_command_shortcut(&mut self, cmd: &str) -> bool {
+        if self.active_modal.is_some() && cmd != "escape" {
+            return false;
+        }
         match cmd {
             "open" | "import" => {
                 self.active_modal = Some(ModalKind::SmartOpen);
@@ -374,26 +386,36 @@ impl PilotApp {
                 self.explorer_open = true;
                 true
             }
+            "toggle_explorer" => {
+                self.explorer_open = !self.explorer_open;
+                self.persist_workspace();
+                true
+            }
+            "preferences" => {
+                self.active_modal = Some(ModalKind::Preferences);
+                true
+            }
             "palette" => {
                 self.active_modal = Some(ModalKind::CommandPalette);
                 true
             }
             "help" => {
-                self.active_modal = Some(ModalKind::HowToUse);
+                self.active_modal = Some(ModalKind::Shortcuts);
                 true
             }
-            "undo" if self.active_modal.is_none() => {
+            "undo" => {
                 let res = self.session.undo();
                 self.apply_global_edit_result(res);
                 true
             }
-            "redo" if self.active_modal.is_none() => {
+            "redo" => {
                 let res = self.session.redo();
                 self.apply_global_edit_result(res);
                 true
             }
             "escape" => {
                 if self.active_modal.take().is_some() {
+                    self.modal_maximized = false;
                     true
                 } else {
                     self.open_menu.take().is_some()
@@ -510,6 +532,14 @@ impl PilotApp {
                     _ => super::DisplayMode::Eng,
                 };
                 self.refresh_edit_inputs();
+                self.persist_workspace();
+                true
+            }
+            ("pref_cs_confirm", "pref_toggle_cs_confirm") => {
+                self.parity.confirm_checksum_repair = !self.parity.confirm_checksum_repair;
+                if !self.parity.confirm_checksum_repair {
+                    self.domain.checksum_repair_armed = None;
+                }
                 self.persist_workspace();
                 true
             }
@@ -695,6 +725,8 @@ impl PilotApp {
             }
             ("fl_c1_b", "sim_disconnect") | ("tel_sim_btns", "sim_disconnect") => {
                 self.parity.hw_sim.disconnect();
+                self.parity.last_sim_tick = None;
+                self.parity.datalog_recording = false;
                 self.push_toast(ToastSeverity::Info, "Simulator disconnected");
                 true
             }
@@ -705,11 +737,79 @@ impl PilotApp {
             }
             ("tel_sim_btns", "sim_step") => {
                 match self.parity.hw_sim.step_telemetry() {
-                    Ok(tick) => self.push_toast(
-                        ToastSeverity::Info,
-                        format!("Sim #{}: {:.0} RPM", tick.seq, tick.rpm),
-                    ),
+                    Ok(tick) => {
+                        self.parity.last_sim_tick = Some(tick);
+                        if self.parity.datalog_recording {
+                            if self.parity.datalog_frames.len() >= MAX_DATALOG_FRAMES {
+                                self.parity.datalog_frames.pop_front();
+                            }
+                            self.parity.datalog_frames.push_back(tick);
+                            self.parity.datalog_status = format!(
+                                "Recording: {} / {MAX_DATALOG_FRAMES} frames",
+                                self.parity.datalog_frames.len()
+                            );
+                        }
+                        self.push_toast(
+                            ToastSeverity::Info,
+                            format!("Sim #{}: {:.0} RPM", tick.seq, tick.rpm),
+                        );
+                    }
                     Err(e) => self.push_toast(ToastSeverity::Warning, e.to_string()),
+                }
+                true
+            }
+            ("log_btns", "rec") => {
+                self.parity.datalog_recording = true;
+                if let Some(tick) = self.parity.last_sim_tick {
+                    if self.parity.datalog_frames.len() >= MAX_DATALOG_FRAMES {
+                        self.parity.datalog_frames.pop_front();
+                    }
+                    self.parity.datalog_frames.push_back(tick);
+                }
+                self.parity.datalog_status = format!(
+                    "Recording: {} / {MAX_DATALOG_FRAMES} frames (click Step Sim)",
+                    self.parity.datalog_frames.len()
+                );
+                self.push_toast(ToastSeverity::Info, "Offline datalogger recording armed");
+                true
+            }
+            ("log_btns", "stop") => {
+                self.parity.datalog_recording = false;
+                self.parity.datalog_status = format!(
+                    "Stopped ({} buffered frames)",
+                    self.parity.datalog_frames.len()
+                );
+                self.push_toast(ToastSeverity::Info, "Offline datalogger stopped");
+                true
+            }
+            ("log_btns", "exp_csv") => {
+                if self.parity.datalog_frames.is_empty() {
+                    self.push_toast(
+                        ToastSeverity::Warning,
+                        "No recorded frames yet; connect sim, Record, and Step Sim",
+                    );
+                    return true;
+                }
+                let mut csv = String::from("seq,rpm,map_kpa,afr,ect_c,tps_pct,batt_v\n");
+                for t in &self.parity.datalog_frames {
+                    csv.push_str(&format!(
+                        "{},{:.1},{:.1},{:.2},{:.1},{:.1},{:.2}\n",
+                        t.seq, t.rpm, t.map_kpa, t.afr, t.ect_c, t.tps_pct, t.batt_v
+                    ));
+                }
+                let dest = std::env::temp_dir().join("kivituner-offline-datalog.csv");
+                match write_bytes_atomic(csv.as_bytes(), None, &dest, true) {
+                    Ok(n) => {
+                        self.parity.datalog_status = format!(
+                            "Exported {} frames ({n} B CSV)",
+                            self.parity.datalog_frames.len()
+                        );
+                        self.push_toast(
+                            ToastSeverity::Success,
+                            format!("Exported offline CSV ({n} B)"),
+                        );
+                    }
+                    Err(e) => self.push_toast(ToastSeverity::Error, e.to_string()),
                 }
                 true
             }
@@ -790,12 +890,6 @@ impl PilotApp {
                 if let Err(e) = self.parity.hw_sim.send_diag_query(proto, sid, &cmd) {
                     self.parity.hw_sim.last_message = e.to_string();
                     self.push_toast(ToastSeverity::Warning, e.to_string());
-                }
-                true
-            }
-            ("matrix_tools", "copy_tsv") => {
-                if let Err(e) = self.copy_matrix_selection_tsv() {
-                    self.push_toast(ToastSeverity::Error, e);
                 }
                 true
             }

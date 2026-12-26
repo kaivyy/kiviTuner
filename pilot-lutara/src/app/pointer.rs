@@ -70,31 +70,6 @@ impl PilotApp {
 
         match input {
             Input::PointerDown { x, y } => {
-                if let Some(mr) = find_bounds_by_key(ui, "matrix") {
-                    if contains(mr, x, y) {
-                        let now = std::time::Instant::now();
-                        let is_dbl = self.last_grid_click.is_some_and(|(lx, ly, lt)| {
-                            (x - lx).abs() <= 4
-                                && (y - ly).abs() <= 4
-                                && now.duration_since(lt) <= std::time::Duration::from_millis(400)
-                        });
-                        if is_dbl {
-                            self.last_grid_click = None;
-                            if let Some(target) = ui
-                                .semantics()
-                                .find(|n| n.id.key() == "matrix")
-                                .map(|n| n.target)
-                            {
-                                // Double-click activates native inline cell editing in DataGrid.
-                                let _ = target;
-                                return false;
-                            }
-                        } else {
-                            self.last_grid_click = Some((x, y, now));
-                        }
-                    }
-                }
-
                 // Split-pane & dock edge resize handles take priority.
                 let (vw, _) = self.viewport_size();
                 let compact = vw < 768;

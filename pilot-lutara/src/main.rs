@@ -13,6 +13,7 @@ mod document_ops;
 mod document_parse;
 mod document_undo;
 mod domain_diff;
+mod file_save;
 mod file_workflow;
 mod fixture;
 mod formats_import;

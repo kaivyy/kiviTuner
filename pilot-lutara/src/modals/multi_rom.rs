@@ -2,7 +2,6 @@ use lutara::{Align, Card, CardStyle, Column, Label, Row, Separator, Width};
 
 use super::chrome::{compact_header, tint_btn, ModalWindowCtx};
 use crate::app::PilotApp;
-use crate::domain_diff::compare_sessions_for_multi_rom;
 use crate::theme::{
     badge_chip, bordered_card, modal_surface, mono, mono_bold, sans_bold, KiviTokens,
 };
@@ -12,12 +11,16 @@ pub(super) fn multi_rom_compare(app: &PilotApp, ctx: ModalWindowCtx, k: KiviToke
         .domain
         .diff_target_doc_id
         .and_then(|id| app.other_docs.iter().find(|d| d.doc_id == id));
-    let (target_bytes, target_name) = match target_doc {
-        Some(doc) => (doc.shadow().as_slice(), doc.name.as_str()),
-        None => (app.fixture.modified.as_slice(), "Donor Fixture"),
+    let (target_bytes, target_name, target_id, target_rev) = match target_doc {
+        Some(doc) => (
+            doc.shadow().as_slice(),
+            doc.name.as_str(),
+            Some(doc.doc_id),
+            doc.revision,
+        ),
+        None => (app.fixture.modified.as_slice(), "Donor Fixture", None, 0),
     };
-    let cmp =
-        compare_sessions_for_multi_rom(&app.session, target_bytes, target_name, app.selected_map);
+    let cmp = app.compute_multi_rom_view(target_bytes, target_name, target_id, target_rev);
 
     let slot_bar = Row::new("mr_slots")
         .align(Align::Center)
