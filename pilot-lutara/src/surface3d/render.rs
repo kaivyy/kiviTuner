@@ -220,26 +220,38 @@ pub fn paint_surface(
 
         // X-axis tick labels along front_z
         let x_slope_down = proj(max_c, min_v, front_z).0[1] >= proj(0.0, min_v, front_z).0[1];
-        let x_dx = if x_slope_down { -6.0 } else { 6.0 };
+        let x_dx = if x_slope_down { -16.0 } else { 16.0 };
         let front_corner = proj(front_x, min_v, front_z).0;
+        let mut x_label_positions: Vec<[f64; 2]> = Vec::new();
         let mut last_x_pos: Option<[f64; 2]> = None;
         for &c_idx in &x_ticks {
             let pt = proj(c_idx as f64, min_v, front_z).0;
-            let lx = (pt[0] + x_dx).clamp(fl + 18.0, f64::from(r) - 18.0);
+            let at_corner = dist2d(pt, front_corner) < 12.0;
+            let extra = if at_corner {
+                if x_slope_down {
+                    -6.0
+                } else {
+                    6.0
+                }
+            } else {
+                0.0
+            };
+            let lx = (pt[0] + x_dx + extra).clamp(fl + 22.0, f64::from(r) - 22.0);
             let ly = (pt[1] + 5.0).clamp(ft + 12.0, f64::from(b) - 34.0);
             if z_min_pos.is_some_and(|zm| dist2d([lx, ly], zm) < 30.0) {
                 continue;
             }
-            if w < 560.0 && dist2d(pt, front_corner) < 12.0 {
+            if w < 560.0 && at_corner {
                 continue;
             }
-            if last_x_pos.is_some_and(|lp| dist2d([lx, ly], lp) < 32.0) {
+            if last_x_pos.is_some_and(|lp| dist2d([lx, ly], lp) < 34.0) {
                 continue;
             }
             if let Some(lbl) = grid.x_labels.get(c_idx) {
                 let rect = Rect::new(lx.round() as i32 - 22, ly.round() as i32, 44, 14);
                 pending_labels.push((lbl.clone(), mono(9, label_col), rect, false));
                 last_x_pos = Some([lx, ly]);
+                x_label_positions.push([lx, ly]);
             }
         }
         if !grid.x_name.is_empty() {
@@ -261,10 +273,27 @@ pub fn paint_surface(
             let mut last_y_pos: Option<[f64; 2]> = None;
             for &r_idx in &z_ticks {
                 let pt = proj(front_x, min_v, r_idx as f64).0;
-                let lx = (pt[0] + if on_left { -10.0 } else { 10.0 })
-                    .clamp(fl + 20.0, f64::from(r) - 20.0);
+                let at_corner = dist2d(pt, front_corner) < 12.0;
+                let dx = if at_corner {
+                    if on_left {
+                        -22.0
+                    } else {
+                        22.0
+                    }
+                } else if on_left {
+                    -10.0
+                } else {
+                    10.0
+                };
+                let lx = (pt[0] + dx).clamp(fl + 20.0, f64::from(r) - 20.0);
                 let ly = (pt[1] + 5.0).clamp(ft + 12.0, f64::from(b) - 34.0);
                 if z_min_pos.is_some_and(|zm| dist2d([lx, ly], zm) < 28.0) {
+                    continue;
+                }
+                if x_label_positions
+                    .iter()
+                    .any(|xp| (lx - xp[0]).abs() < 36.0 && (ly - xp[1]).abs() < 12.0)
+                {
                     continue;
                 }
                 if last_y_pos.is_some_and(|lp| dist2d([lx, ly], lp) < 24.0) {

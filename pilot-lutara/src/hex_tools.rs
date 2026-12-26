@@ -100,7 +100,12 @@ impl HexTools {
         true
     }
 
+    #[cfg(test)]
     pub fn inspector_line(&self, rom: &MemoryMap, addr: usize) -> String {
+        self.inspector_line_for_width(rom, addr, 1000)
+    }
+
+    pub fn inspector_line_for_width(&self, rom: &MemoryMap, addr: usize, width: u16) -> String {
         let bytes = rom.as_slice();
         let b0 = bytes.get(addr).copied().unwrap_or(0);
         let i8v = b0 as i8;
@@ -124,9 +129,15 @@ impl HexTools {
         } else {
             "NaN".to_owned()
         };
-        format!(
-            "@ 0x{addr:06X}  [{end_lbl}]  u8:{b0}  i8:{i8v}  u16:{u16v}  u32:{u32v}  f32:{f_str}  bin:{b0:08b}  chr:'{ch}'"
-        )
+        if width < 780 {
+            format!(
+                "@ 0x{addr:06X} [{end_lbl}] u8:{b0} i8:{i8v} u16:{u16v} u32:{u32v} f32:{f_str} chr:'{ch}'"
+            )
+        } else {
+            format!(
+                "@ 0x{addr:06X}  [{end_lbl}]  u8:{b0}  i8:{i8v}  u16:{u16v}  u32:{u32v}  f32:{f_str}  bin:{b0:08b}  chr:'{ch}'"
+            )
+        }
     }
 }
 
@@ -388,7 +399,8 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
     let msg = settings.message;
     let rom_len = app.session.shadow().len();
     let edited_bytes = app.session.changed_byte_count();
-    let mut inspector_txt = settings.inspector_line(app.session.shadow(), caret_addr);
+    let mut inspector_txt =
+        settings.inspector_line_for_width(app.session.shadow(), caret_addr, width);
     if app.session.is_offset_modified(caret_addr) {
         let orig_b = app
             .session
@@ -397,7 +409,8 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
             .first()
             .copied()
             .unwrap_or(0);
-        inspector_txt.push_str(&format!("  [Orig: 0x{orig_b:02X}]"));
+        let sep = if width < 780 { " " } else { "  " };
+        inspector_txt.push_str(&format!("{sep}[Orig: 0x{orig_b:02X}]"));
     }
     let sel_summary = app.hex_state.and_then(|s| s.selection).map_or_else(
         || "No range selected".into(),

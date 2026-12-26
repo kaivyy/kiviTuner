@@ -529,11 +529,8 @@ pub fn scanner(app: &PilotApp, height: u16) -> Card {
 
     if app.domain.scanner_results.is_empty() && !scanning {
         list = list.label(
-            Label::themed(
-                "scn_empty",
-                "No scanned results yet. Run Scan uses kivi-scanner (max 2 threads).",
-            )
-            .text_style(sans(10, k.secondary)),
+            Label::themed("scn_empty", "No results yet. Run Scan (max 2 threads).")
+                .text_style(sans(10, k.secondary)),
         );
     }
 

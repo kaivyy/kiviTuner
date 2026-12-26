@@ -445,7 +445,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
     let samples = range.clone();
     let show_defs = app.document.has_defs();
     let layout_h = 48u16;
-    let plot_h = height.saturating_sub(35 + 34 + layout_h + 14).max(76);
+    let plot_h = height.saturating_sub(35 + 34 + layout_h + 26).max(76);
     let plot = Custom::graphic(
         "binary_trace",
         "ROM waveform polyline and min/max envelope",

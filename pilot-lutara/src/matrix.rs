@@ -253,7 +253,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         app.matrix_compare,
     );
     let compact_cols = width < 640 || app.matrix_compact;
-    source.axis_width = if compact_cols { 62 } else { 78 };
+    source.axis_width = if compact_cols { 72 } else { 78 };
     let inner_w = width.saturating_sub(2).max(200);
     let raw_cw = (inner_w.saturating_sub(source.axis_width + 18)) / def.cols.max(1) as u16;
     source.cell_width = if app.matrix_fit {
@@ -272,11 +272,15 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         def.scaling.unit.as_str()
     };
 
-    let row_h = if app.matrix_compact { 22u16 } else { 26u16 };
+    let row_h = if app.matrix_compact || height < 460 {
+        22u16
+    } else {
+        26u16
+    };
     let hdr_h = if app.matrix_compact { 24u16 } else { 28u16 };
     let show_curve = is_1d || app.show_slice_chart;
     let curve_h = if show_curve { 154u16 } else { 0 };
-    let chrome_reserve = 204u16 + curve_h;
+    let chrome_reserve = 222u16 + curve_h;
     // Reserve 18px horizontal scrollbar clearance so the final heatmap row never clips.
     let natural_grid_h = (def.rows as u16 * row_h) + hdr_h + 18;
     let grid_h = if app.matrix_detail {

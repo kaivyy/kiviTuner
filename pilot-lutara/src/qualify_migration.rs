@@ -501,9 +501,11 @@ pub(crate) fn run_actual_interaction_trace(text: &mut TextEngine) -> Vec<String>
         app.session.changed_byte_count(),
         app.session.is_dirty()
     ));
-    let _ = click(&mut app, &mut ui, text, "matrix_tools", "revert_map");
+    app.inspector_scroll_px = 420;
+    app.set_measured_view(&mut ui, text);
+    let reverted = click(&mut app, &mut ui, text, "inspector_edit", "revert_map");
     out.push(format!(
-        "10 revert_map after_bytes={} dirty={}",
+        "10 revert_map clicked={reverted} after_bytes={} dirty={}",
         app.session.changed_byte_count(),
         app.session.is_dirty()
     ));
