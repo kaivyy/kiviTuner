@@ -10,7 +10,7 @@ No public installers, auto-updates, or production executable replacements are ex
 | Source location | `src/`, `src-tauri/`, `crates/` | `pilot-lutara/` (standalone `[workspace]`) |
 | Executable name | `kiviTuner` (production bundle) | `kivituner-lutara-pilot` (separate name) |
 | Config directory | Tauri OS app data dir | `$KIVITUNER_STATE_DIR` or `$XDG_CONFIG_HOME/kivituner-pilot/workspace-v1.cfg` |
-| Version display | `v0.1.16` | `v0.1.16` UI / `0.1.0` pilot crate on `lutara = "=0.1.0-dev.7"` |
+| Version display | `v0.1.16` | `v0.1.16` UI / `0.1.0` pilot crate on `lutara = "=0.1.0-dev.8"` |
 | Icons | Root `assets/kivi-mark*.rgba` | Embedded read-only via `include_bytes!` |
 | Network / HW runtime | Enabled in production build | Excluded (`desktop-cpu`, `visualization`, `0` network/HW crates) |
 
@@ -63,3 +63,9 @@ Startup & shutdown behavior:
 
 - **Remapped stripped binary (`087b368`, `=0.1.0-dev.7`):** `14,959,392 B` (`14.27 MiB`, `+9,976 B` vs `a782d42`), `SHA-256 1f79c3d3af55360680335022aabc2daa9901ede0080ab0ee6a5637794e6abfd9`, `5` `ldd` libs, `ZERO_PRIVATE_PATHS_IN_BINARY`, `gitleaks` `no leaks found`.
 - **Refreshed RustSec audit (`bc59f0e1`, `2026-12-24`, `1,691` advisories):** `0` vulns / `1` allowed unmaintained (`ttf-parser 0.25.1`) on clean `087b368` `Cargo.lock` (`257` deps). `cargo-deny` (using Lutara's `deny.toml`): `advisories ok, sources ok` (expected license/wildcard rejections strictly on local `GPL-3.0-or-later` `kivi-*` path crates).
+
+## Published `crates.io` `=0.1.0-dev.8` Binary & Lifecycle
+
+- **Remapped stripped binary (`=0.1.0-dev.8`):** `15,014,680 B` (`14.32 MiB`, `+55,288 B` vs `087b368` on `=0.1.0-dev.7` with `FB-1`/`FB-2`/`FB-3` adopted), `SHA-256 aa560aee307c4d4f0e1663a527fb7434b98aed01b014c7adc9bf813803ff9c5a`, `5` `ldd` libs, `ZERO_PRIVATE_PATHS_IN_BINARY`, `gitleaks` `no leaks found`.
+- **X11 close-path fix live on `crates.io`:** `WM_DELETE` exit `0`, `Escape` exit `0`, `5/5 xdotool windowclose` exits `[0, 0, 0, 0, 0]`, `8s windowclose` exit `0` (`released=True`).
+- **Rollback anchor:** Revert to `7ac0255` (`=0.1.0-dev.7`) or production Tauri `main` (`f255118`).

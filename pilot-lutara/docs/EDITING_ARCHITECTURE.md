@@ -1,6 +1,6 @@
 # kiviTuner Native Offline Calibration Editing Architecture (`Phase 6B-1`)
 
-> **Current pin note:** Historical Phase 6B-1 record (`=0.1.0-dev.6`). Active `pilot-lutara` now runs on published `crates.io` `lutara = "=0.1.0-dev.7"` (native `ui.take_shortcut()` / `Key::{Undo, Redo}` / double-click edit) plus editable Map Properties, `+ New Map`, monotonic Axis editing, TSV clipboard, and two-step checksum repair. See [MIGRATION.md](MIGRATION.md).
+> **Current pin note:** Historical Phase 6B-1 record (`=0.1.0-dev.6`). Active `pilot-lutara` now runs on published `crates.io` `lutara = "=0.1.0-dev.8"` with `FB-1` (`.font_family("JetBrains Mono")` on `DataGrid`/`HexView`), `FB-2` (window placement), and `FB-3` (`ShortcutMap` / `ui.take_command_shortcut()`) adopted. See [MIGRATION.md](MIGRATION.md).
 
 Authoritative architecture reference for document-owned offline calibration editing inside `pilot-lutara/` on branch `migration/lutara`, consuming the published **`crates.io` `lutara = "=0.1.0-dev.6"`** registry pin (`features = ["desktop-cpu", "visualization"]`, zero `[patch.crates-io]`, zero new external dependencies, `#![forbid(unsafe_code)]`).
 
@@ -72,3 +72,9 @@ Three generic framework gaps were observed on published `0.1.0-dev.6`:
 
 - Closing the last open document (`close_doc_by_id_immediate`) replaces `self.session` with `DocumentSession::from_fixture(&self.fixture, fresh_id)` instead of `reset_clean()`, releasing 16/64 MiB `MemoryMap` buffers and `hex_source` immediately (`live_doc_bytes_after=65,536 B`, `hex_source_bytes_after=65,536 B`).
 - `64 MiB` 3-run medians: `rss_kib=97,084` (`[96976, 97212]`), `edit_us=20`, `undo_us=2`, `redo_us=1`, `cow_bytes=4,096`, `flat_cache_b=0`, `save_as_us=29,746`.
+
+## Published `crates.io` `=0.1.0-dev.8` Adoption (`FB-1`, `FB-3`)
+
+- `src/matrix.rs` and `src/hex_tools.rs` call `.font_family("JetBrains Mono")` (`FB-1`), aligning tabular numeric and hex columns across Dark/Light/HiDPI scenes.
+- `src/app/edit_actions.rs` consumes `ui.take_command_shortcut()` (`FB-3`) before fallback handlers so focused editors and modals retain priority.
+- `64 MiB` 3-run medians: `rss_kib=97,304`, `edit_us=23`, `undo_us=2`, `redo_us=1`, `cow_bytes=4,096`, `flat_cache_b=0`, `save_as_us=28,525`.

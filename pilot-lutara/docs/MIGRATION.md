@@ -2,10 +2,21 @@
 
 Independent downstream consumer pilot for **Phase 6A/6B** connecting kiviTuner's real Rust crates (`kivi-core`, `kivi-defs`, `kivi-checksum`, `kivi-telemetry`) directly to Lutara (`kaivyy/lutara`) inside an isolated sub-workspace (`pilot-lutara/`) on branch `migration/lutara`.
 
-- **Lutara Dependency (`pilot-lutara/Cargo.toml`):** Strictly pinned to published **`crates.io` `lutara = "=0.1.0-dev.7"`** (zero `[patch.crates-io]`, zero new Lutara Git/path overrides).
+- **Lutara Dependency (`pilot-lutara/Cargo.toml`):** Strictly pinned to published **`crates.io` `lutara = "=0.1.0-dev.8"`** (zero `[patch.crates-io]`, zero new Lutara Git/path overrides).
 - **Cargo Features (`pilot-lutara/Cargo.toml`):** `features = ["desktop-cpu", "visualization"]` (minimal profile with `desktop-cpu` software X11/Wayland presenter and `visualization` charts/CPU canvas; zero GPU crates, zero Node.js/JS/CSS/WebView)
 - **Root Workspace Isolation:** Parent `Cargo.toml` excludes `pilot-lutara`; parent `Cargo.lock` and `.gitignore` have **0 modifications** (`pilot-lutara/Cargo.lock` independently locks `257` packages after Phase 6B-5 offline domain crate integration).
 - **kiviTuner Production Branch (`main`):** Untouched; J2534/serial/flashing/ECU hardware write paths remain intentionally excluded and actively blocked in runtime dispatch.
+
+## Published `crates.io` `=0.1.0-dev.8` Promotion & `FB-1`/`FB-2`/`FB-3` Adoption
+
+Promotes `pilot-lutara/` on `migration/lutara` from `=0.1.0-dev.7` to official published **`crates.io` `lutara = "=0.1.0-dev.8"`** (upstream release `main` @ `7e822d4ec21615aca67c18725d04334eb9525b82`, annotated tag `v0.1.0-dev.8` `fbd6078f992c1ca11ebcb9b101e9cfd49a8bedc0`, OIDC run `51940970013`). Only the `6` active `lutara*` crates updated in `pilot-lutara/Cargo.lock` (`257` packages, byte-exact checksums, zero `[patch.crates-io]`, zero hardware/network crates, `0` unsafe).
+
+- **Adopted APIs:** `FB-1` (`.font_family("JetBrains Mono")` in `matrix.rs` and `hex_tools.rs`), `FB-2` (persisted `window_positions`, `run_cpu_windows_with_placement`, `ui.window_position()` in `workspace_persist.rs`, `app/mod.rs`, `app/file_actions.rs`, `windows.rs`), and `FB-3` (`build_app_shortcuts()`, `handle_command_shortcut`, `ui.take_command_shortcut()` in `windows.rs`, `app/parity_actions.rs`, `app/edit_actions.rs`). Regression test `fb1_fb2_fb3_published_dev8_adoption_in_pilot_app` added in `workspace_tests.rs`.
+- **Verification:** `check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.8` **PASS** (`78/78` pilot tests + `54/54` core domain tests, `source=crates.io`, `root_cargo_lock=untouched`), Clippy `--all-targets -- -D warnings` `0` warnings, `84` `.rs` files all `< 1,000` LOC (max `989` in `file_workflow.rs`).
+- **Remapped stripped binary & 3-run medians:** **`15,014,680 B` (`14.32 MiB`)** (`SHA-256 aa560aee307c4d4f0e1663a527fb7434b98aed01b014c7adc9bf813803ff9c5a`, `5` `ldd` libs, `ZERO_PRIVATE_PATHS_IN_BINARY`, `gitleaks` clean), `first_frame_us=14,328`, `inc_tab_us=6,873`, `vm_rss_kib=16,892`, `pss_kib=14,773`, `doc_switch_us=13`, `open_close_10x_rss_delta_kib=0`, `64m` `rss_kib=97,304` / `edit_us=23` / `undo_us=2` / `redo_us=1` / `cow_bytes=4,096` / `flat_cache_b=0` / `save_as_us=28,525`, `10k` Explorer `layout_us=1,744` / `mounted_rows=19` / `scroll_p95_us=1,463`, `64m` hash concurrency `edit_us=17` / `full_hash_ms=632` / `ui_event_during_hash_us=2,788`, `live_doc_bytes_after=65,536 B`, `pilot_churn_16m_5x` flat (`0 KiB` intra-run drift), `pilot_churn_64m_3x` flat after initial cycle, `telemetry_sim_poll_only=0 us`, `telemetry_sim_render_20hz` P95 `20,721 us`.
+- **Visual diff & live Xvfb lifecycle:** `SAME=7 CHANGED=24` vs Pre-`dev.8` ZIP (verified `JetBrains Mono` shift inside `DataGrid`/`HexView` across `01`, `02`, `05`, `08`, `10`, `30`); `WM_DELETE` exit `0`, `Escape` exit `0`, `5/5 xdotool windowclose` exits `[0, 0, 0, 0, 0]`, `8s windowclose` exit `0` (`released=True`).
+- **Rollback anchor:** Previous `=0.1.0-dev.7` pin remains at `7ac02557e4d75808e323d3688045367ed0caa476` (and production Tauri `main` untouched at `f255118`).
+- **Local final reports (gitignored):** [dev8-final-release-qualification.md](reports/dev8-final-release-qualification.md) and [dev8-release-task-record.md](reports/dev8-release-task-record.md).
 
 ## Full Native Migration Closure (`=0.1.0-dev.7`, Code Commit `9224d24`)
 

@@ -1,12 +1,26 @@
 # kiviTuner: Lutara Phase 6A/6B Offline Editing Pilot (`pilot-lutara`)
 
-Isolated downstream UI integration pilot on branch `migration/lutara` using the **Lutara** Rust GUI framework (`kaivyy/lutara`, pinned to published **`crates.io` `lutara = "=0.1.0-dev.7"`** with minimal `features = ["desktop-cpu", "visualization"]`, zero `[patch.crates-io]`).
+Isolated downstream UI integration pilot on branch `migration/lutara` using the **Lutara** Rust GUI framework (`kaivyy/lutara`, pinned to published **`crates.io` `lutara = "=0.1.0-dev.8"`** with minimal `features = ["desktop-cpu", "visualization"]`, zero `[patch.crates-io]`).
 
 - **Zero mutation of production `kiviTuner`:** Root `Cargo.toml` excludes `pilot-lutara`; root `Cargo.lock` and `.gitignore` stay completely untouched (`pilot-lutara/Cargo.lock` independently pins `257` packages).
 - **Direct Rust domain integration:** Links `kivi-core`, `kivi-defs`, `kivi-checksum`, `kivi-telemetry`, `kivi-project`, `kivi-diff`, `kivi-scanner`, `kivi-formats`, and `kivi-physics` directly without JSON/Tauri IPC.
 - **Safety boundary:** Offline synthetic/file shadow RAM editing only (`ECU Disconnected`, original ROM strictly immutable, opt-in shadow-only checksum repair, zero J2534/serial/flashing/ECU hardware I/O; runtime actions actively rejected via `EditError::HardwareWriteForbidden`).
 
 See [MIGRATION.md](docs/MIGRATION.md), [DOMAIN_PARITY_6B5.md](docs/DOMAIN_PARITY_6B5.md), [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md), [FILE_WORKFLOW_ARCHITECTURE.md](docs/FILE_WORKFLOW_ARCHITECTURE.md), [WORKSPACE_ARCHITECTURE.md](docs/WORKSPACE_ARCHITECTURE.md), and [QUALIFICATION_6B4.md](docs/QUALIFICATION_6B4.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
+
+## Published `crates.io` Promotion (`=0.1.0-dev.8`, `FB-1`/`FB-2`/`FB-3` Adopted)
+
+Promotes `pilot-lutara` from `=0.1.0-dev.7` to official published **`crates.io` `lutara = "=0.1.0-dev.8"`** (zero `[patch.crates-io]`, `257` lock packages, only the `6` active `lutara*` crates updated with byte-exact Stage M checksums, `0` unsafe, `0` hardware/network crates, `84` `.rs` files all `< 1,000` LOC, max `989` LOC in `src/file_workflow.rs`):
+
+- **Adopted `0.1.0-dev.8` APIs:**
+  - **`FB-1` Typography:** `.font_family("JetBrains Mono")` on `DataGrid` (`src/matrix.rs`) and `HexView` (`src/hex_tools.rs`).
+  - **`FB-2` Window placement:** persisted `window_positions` (`src/workspace_persist.rs`, `src/app/mod.rs`, `src/app/file_actions.rs`), `run_cpu_windows_with_placement`, and `ui.window_position()` (`src/windows.rs`).
+  - **`FB-3` Global shortcut routing:** `build_app_shortcuts()` (`src/windows.rs`), `handle_command_shortcut` (`src/app/parity_actions.rs`), and `ui.take_command_shortcut()` (`src/app/edit_actions.rs`).
+- **Verification:** `check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.8` **PASS** (`78/78` pilot tests + `54/54` core domain tests, `source=crates.io`, `root_cargo_lock=untouched`), `cargo +stable clippy --locked --offline --all-targets -- -D warnings` (`0` warnings), remapped stripped binary **`15,014,680 B` (`14.32 MiB`)** (`SHA-256 aa560aee307c4d4f0e1663a527fb7434b98aed01b014c7adc9bf813803ff9c5a`, `5` `ldd` libs, `ZERO_PRIVATE_PATHS_IN_BINARY`, `gitleaks` `no leaks found`).
+- **3-run headless bench medians (`=0.1.0-dev.8`):** `first_frame_us=14,328`, `inc_tab_us=6,873`, `vm_rss_kib=16,892`, `pss_kib=14,773`, `doc_switch_us=13`, `open_close_10x_rss_delta_kib=0`, `64m` `rss_kib=97,304` / `edit_us=23` / `undo_us=2` / `redo_us=1` / `cow_bytes=4,096` / `flat_cache_b=0` / `save_as_us=28,525`, `10k` Explorer `layout_us=1,744` / `mounted_rows=19` / `scroll_p95_us=1,463`, `64m` hash concurrency `edit_us=17` / `queue_delay_us=41` / `full_hash_ms=632` / `ui_event_during_hash_us=2,788`, `pilot_churn_16m_5x` flat (`0 KiB` intra-run drift), `pilot_churn_64m_3x` flat after initial cycle, `live_doc_bytes_after=65,536 B`, `telemetry_sim_poll_only=0 us`, `telemetry_sim_render_20hz` P95 `20,721 us`.
+- **Visual diff vs Pre-`dev.8` ZIP:** `SAME=7 CHANGED=24` driven by crisp `JetBrains Mono` monospace rendering in `DataGrid` and `HexView` (inspected Dark/Light/800x600@1.25x/Hex/Split 3D/Split Wave: zero clipping, zero overlap, balanced spacing).
+- **Live Xvfb lifecycle on official published `=0.1.0-dev.8`:** `WM_DELETE` exit `0` (`released=True`), `Escape` exit `0` (`released=True`), `5/5 xdotool windowclose` exits `[0, 0, 0, 0, 0]`, `8s windowclose` exit `0` (`released=True`), resolving the prior `winit 0.30.13` `GetGeometry` `BadDrawable` (`EXIT=101`) crash on published `crates.io`.
+- **Open gates preserved:** Physical transports (`6B-6B`), live ECU flashing (`6B-6C`), encrypted `.frf` decryption, physical desktop/touch/multi-monitor/macOS/Windows qualification, Phase `6C` packaging/installers/signing, and owner visual acceptance.
 
 ## Full Native Migration Closure (`=0.1.0-dev.7`, Code Commit `9224d24`)
 
@@ -114,14 +128,14 @@ See [design tokens](docs/DESIGN.md) and [parity coverage](docs/PARITY.md).
 Run the full isolated qualification script against the published `crates.io` version (checks `crates.io` pin, `54` domain unit tests, pilot regression tests, `--headless-bench`, and root lockfile immutability):
 
 ```sh
-./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.7
+./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.8
 ```
 
-The dev.7 pin declares a minimum Rust version of 1.100.1. On hosts with an
+The dev.8 pin declares a minimum Rust version of 1.100.1. On hosts with an
 older default toolchain, select a separately installed supported toolchain:
 
 ```sh
-KIVI_PILOT_TOOLCHAIN=1.100.1 ./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.7
+KIVI_PILOT_TOOLCHAIN=1.100.1 ./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.8
 ```
 
 Run pilot tests, a release benchmark, or capture all six views manually:

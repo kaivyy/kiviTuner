@@ -1,6 +1,6 @@
 # kiviTuner Professional Workspace Architecture (`Phase 6B-3`)
 
-> **Current pin note:** This document preserves Phase 6B-3 historical records (`=0.1.0-dev.6`). The active pilot now pins published `crates.io` `lutara = "=0.1.0-dev.7"` (zero `[patch.crates-io]`, `257` packages) with Full Native Migration Closure updates tracked in [MIGRATION.md](MIGRATION.md) and [PARITY.md](PARITY.md). OS `(x, y)` placement (`FB-2`) is candidate-qualified locally on Lutara `7f4c13f` (unpublished).
+> **Current pin note:** This document preserves Phase 6B-3 historical records (`=0.1.0-dev.6`). The active pilot now pins published `crates.io` `lutara = "=0.1.0-dev.8"` (zero `[patch.crates-io]`, `257` packages) with `FB-1`/`FB-2`/`FB-3` adopted and tracked in [MIGRATION.md](MIGRATION.md) and [PARITY.md](PARITY.md).
 
 Authoritative architecture reference for multi-document state isolation, continuous Map Explorer virtualization, resizable docks, workspace persistence, detached native pop-out windows, and advanced offline visualization inside `pilot-lutara/` on branch `migration/lutara`.
 
@@ -67,3 +67,10 @@ All functionality consumes the published **`crates.io` `lutara = "=0.1.0-dev.6"`
 - `10,000`-map Map Explorer 3-run medians: `layout_us=1,744` (`[1734, 1752]`), `mounted_rows=19`, `sem_nodes=291`, `scroll_p95_us=1,477` (`[1467, 1482]`).
 - `pilot_multidoc_16m` & churn (`5x 16 MiB`, `3x 64 MiB`): closing the last open large document replaces `self.session` with a lightweight fixture session so `live_doc_bytes_after` and `hex_source_bytes_after` return to **`65,536 B`**, `other_docs=0`, `view_states=1`, `hash_busy_after=false`, with flat glibc-retained arena peaks (`16m_5x`: `0 KiB` drift within run; `64m_3x`: `+12 KiB` cycle 1->2, `0 KiB` cycle 2->3).
 - `n=50` sustained ops: `split_wave_pan_zoom` P95 `10,453 us`, `split_3d_orbit_pan` P95 `8,253 us`, `heatmap_scroll` P95 `3,605 us`, `window_resize_sweep` P95 `3,505 us`.
+
+## Published `crates.io` `=0.1.0-dev.8` Adoption (`FB-2`, `FB-3`)
+
+- `src/workspace_persist.rs` persists `window_positions`, synced through `src/app/mod.rs` and `src/app/file_actions.rs`.
+- `src/windows.rs` adopts `run_cpu_windows_with_placement` + `ui.window_position()` (`FB-2`) and `build_app_shortcuts()` (`FB-3`), routed via `handle_command_shortcut` (`src/app/parity_actions.rs`) and `ui.take_command_shortcut()` (`src/app/edit_actions.rs`).
+- Verified `10,000`-map Explorer 3-run medians: `layout_us=1,744`, `mounted_rows=19`, `sem_nodes=291`, `scroll_p95_us=1,463`; `doc_switch_us=13`; `open_close_10x_rss_delta_kib=0`; live Xvfb `WM_DELETE`, `Escape`, `5/5 xdotool windowclose`, and `8s windowclose` all exit `0`.
+- `n=50` sustained ops (3-run medians): `split_wave_pan_zoom` P95 `12,182 us`, `split_3d_orbit_pan` P95 `8,245 us`, `heatmap_scroll` P95 `3,645 us`, `window_resize_sweep` P95 `3,633 us`, `telemetry_sim_poll_only` P95 `0 us`, `telemetry_sim_render_20hz` P95 `20,721 us`.

@@ -1,6 +1,6 @@
 # kiviTuner Large Dataset & File Workflow Architecture (`Phase 6B-2`)
 
-> **Current pin note:** Historical Phase 6B-2 record (`=0.1.0-dev.6`). Active `pilot-lutara` now runs on published `crates.io` `lutara = "=0.1.0-dev.7"` and supports `.bin`/`.rom`, `.hex`/`.srec`, `.xdf`, `.xml`, `.ini`, `.csv`/`.tsv`, `.json`, `.a2l`, `.kp`, `.dam`/`.damos`, `.ols`, `.kiviproj`, and read-only `.vbf`/`.frf`/`.sgo`/`.odx`. See [FORMAT_MATRIX.md](FORMAT_MATRIX.md).
+> **Current pin note:** Historical Phase 6B-2 record (`=0.1.0-dev.6`). Active `pilot-lutara` now runs on published `crates.io` `lutara = "=0.1.0-dev.8"` and supports `.bin`/`.rom`, `.hex`/`.srec`, `.xdf`, `.xml`, `.ini`, `.csv`/`.tsv`, `.json`, `.a2l`, `.kp`, `.dam`/`.damos`, `.ols`, `.kiviproj`, and read-only `.vbf`/`.frf`/`.sgo`/`.odx`. See [FORMAT_MATRIX.md](FORMAT_MATRIX.md).
 
 Architecture reference for native offline file loading, XDF/JSON definition validation, incremental diff/checksum tracking, indexed Map Explorer virtualization, multi-document switching, asynchronous loading with cancellation, and safe atomic Offline Save As inside `pilot-lutara/` on branch `migration/lutara`.
 
@@ -83,3 +83,8 @@ To avoid stalling large ROMs (1 MiB to 16 MiB) during edits:
 - `close_other_docs_immediate` invokes `cancel_doc(d.doc_id)` for closed background documents.
 - `poll_hash_worker` invokes `schedule_next_dirty_hash()` when the 1-slot worker completes so coalesced dirty edits across multiple open documents all finish background verification automatically (covered by `coalesced_multidoc_dirty_edits_both_complete_hash_verification`).
 - 3-run `64 MiB` concurrency medians: `edit_us=17`, `queue_delay_us=43`, `full_hash_ms=639.89`, `e2e_avail_ms=640.73`, `ui_event_during_hash_us=2,812`, `flat_cache_b=0`, `rss_delta_kib=1,528`, `submitted=1`, `coalesced=0`, `completed=1`.
+
+## Published `crates.io` `=0.1.0-dev.8` Verification
+
+- 3-run `64 MiB` concurrency medians: `edit_us=17`, `queue_delay_us=41`, `full_hash_ms=632`, `e2e_avail_ms=633`, `ui_event_during_hash_us=2,788`, `flat_cache_b=0`, `rss_delta_kib=1,532`, `submitted=1`, `coalesced=0`, `completed=1`.
+- `pilot_multidoc_16m` & churn: `live_doc_bytes_after=65,536 B`, `hex_source_bytes_after=65,536 B`, `other_docs=0`, `view_states=1`, `hash_busy_after=false`, `pilot_churn_16m_5x` flat (`0 KiB` intra-run drift), `pilot_churn_64m_3x` flat after cycle 1.
