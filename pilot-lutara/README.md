@@ -8,7 +8,20 @@ Isolated downstream UI integration pilot on branch `migration/lutara` using the 
 
 See [MIGRATION.md](docs/MIGRATION.md), [DOMAIN_PARITY_6B5.md](docs/DOMAIN_PARITY_6B5.md), [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md), [FILE_WORKFLOW_ARCHITECTURE.md](docs/FILE_WORKFLOW_ARCHITECTURE.md), [WORKSPACE_ARCHITECTURE.md](docs/WORKSPACE_ARCHITECTURE.md), [HARDWARE_BACKEND_ARCHITECTURE.md](docs/HARDWARE_BACKEND_ARCHITECTURE.md), [PLATFORM_BUILD_GUIDE.md](docs/PLATFORM_BUILD_GUIDE.md), and [QUALIFICATION_6B4.md](docs/QUALIFICATION_6B4.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
 
-## Final Native Migration Audit, Hardware Backend & Test Kit (`383fa73`..`e94242e`)
+## Cross-Platform Native Standalone Test Release (`70ced94`, `56baece`)
+
+Overall status: **PARTIAL** (Windows x64 `.exe` and Linux x64 `.AppImage` built and verified on official published `crates.io` `lutara = "=0.1.0-dev.8"`; macOS `.dmg` artifacts blocked pending a macOS/Xcode host).
+
+- **Gap closure (`70ced94`):** Fixed broken UI actions (`empty_actions/synth_*`, `scalar_hdr/sc_revert`, `matrix_tools/properties`, `scanner_items/cand_add`, `cat_search/cat_go`), removed orphan arms/dead fields, hardened cross-platform `file_save.rs` root exemptions & Windows no-clobber hard-links, fixed `windows.rs` chrome sync & double shortcut polling, isolated `kivituner-pilot` OS config dirs, added `windows_subsystem = "windows"` and positional CLI file open, platform-aware `Cmd+`/`Ctrl+` shortcut labels, deduplicated streaming CRC32 and `formats_import.rs` onto `kivi_scanner`/`definitions_to_workspace_maps` with `DefRomSource`, wired live `hw_backend.rs` runtime UI, and enabled `[profile.release]` (`lto = "thin"`, `codegen-units = 1`).
+- **Packaging (`56baece`):** Added app icons (`assets/icon.{icns,ico,png}`), zero-dep Windows resource `build.rs`, and `scripts/build-{windows-gnu,linux-appimage,macos-dmg}.sh`.
+- **Verification:** `--no-default-features` check & `cargo tree` clean; default tests `85/85`, `hardware-backend` `88/88`, `hardware-sim-backend` `89/89`, combined `89/89`; max LOC `978` (`src/hw_sim.rs`); `0` unsafe.
+- **Standalone deliverables (`native-test-release/`):**
+  - `kiviTuner-native-windows-x64.exe` (`12,169,368 B`, `SHA-256 414d364c618105107dbb163162bec91ea754cdfff67254cabad8da3a9a85b193`): unsigned GNU portable release (`LINK VERIFIED`, Wine 10.0 `RUNTIME VERIFIED`, native Windows `OWNER ACCEPTANCE PENDING`).
+  - `kiviTuner-native-linux-x64.AppImage` (`6,314,488 B`, `SHA-256 c6bf2aac0be51a523fe0c132491396ca32dce5f8d26972293a897a1c3cd8599e`): wraps `14,342,312 B` stripped binary (`5` OS `ldd` libs, `hardware-sim-backend` delta `+22,448 B`; FUSE + `3x --appimage-extract-and-run` + Xvfb `RUNTIME VERIFIED`).
+  - `kiviTuner-Native-Test-Materials.zip` (`2,132,058 B`, `SHA-256 b53556c4087b4982fd9f4be4d21e01fd03d93d0de0ee2c0cd9c672dd73f8bf02`): `18` synthetic fixtures, `15` PNG screenshots, licenses, guides, `SHA256SUMS.txt`.
+  - macOS arm64/x64: `BLOCKED` (no macOS/Xcode build host). Isolated Lutara candidate `fix/macos-desktop-cpu-winit31` @ `e0e9cd0` (`winit 0.31.0-beta.5` / `dispatch2 0.3.1`, zero `dispatch 0.2.0`) is `COMPILE VERIFIED` from Linux (`85/85` Linux pilot tests).
+
+## Historical Final Native Migration Audit (`383fa73`..`e94242e`)
 
 Closes `dev.8` shortcut routing, caching, live view wiring, dead code, feature-gated `kivi-flashing` backend integration, Phase 6B-6C simulated workflow UI, real Ed25519 Minisign updater verification (`minisign-verify = "0.3.0"` with `TEST-ONLY SYNTHETIC` key), and cross-platform config persistence (`src/workspace_persist.rs`), keeping `lutara = "=0.1.0-dev.8"` strictly on `crates.io` (`default-features = false` excludes `kivi-flashing`, `serialport`, `winreg`, `libloading 0.9`, `tokio`, `reqwest`):
 

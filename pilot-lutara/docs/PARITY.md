@@ -183,3 +183,12 @@ Explicit 6-state classification (`Implemented and verified`, `Implemented but no
 
 - **31-scene RGBA diff vs Closure ZIP:** **`SAME=31 CHANGED=0`** (0-pixel identical across all 31 scenes after `OnceLock` telemetry trend caching and last-doc drop fix).
 - **Consumer candidate compatibility (Lutara `f61c5ea`, zero source patches):** `77/77` pilot unit tests + `dev8_fb123_consumer_behavior` (`3/3` verifying `FB-1` typography & `dev.7` literals, `FB-2` placement/DPI/off-screen recovery, `FB-3` shortcuts/focus/IME/modal/Undo-Redo/Paste) + release build + Xvfb (`WM_DELETE`, `Escape`, `5/5 xdotool windowclose`, `8s windowclose` all exit `0`, `released=True`). Committed pin stays published `=0.1.0-dev.7`.
+
+## Cross-Platform Native Qualification Delta (`70ced94`, `56baece`)
+
+- **Qualification labels:** `IMPLEMENTED`, `COMPILE VERIFIED`, `LINK VERIFIED`, `RUNTIME VERIFIED`, `SIMULATOR VERIFIED`, `OWNER ACCEPTANCE PENDING`, `PHYSICAL QUALIFICATION PENDING`, `BLOCKED`, `DEFERRED`.
+- **Windows x64 GNU portable `.exe`:** `LINK VERIFIED`, `RUNTIME VERIFIED` (Wine 10.0 bench/PPM/Xvfb window open), `OWNER ACCEPTANCE PENDING` (native Windows 10/11 PC & SmartScreen). Unsigned MinGW-w64 GNU (`12,169,368 B`, `lutara = "=0.1.0-dev.8"`).
+- **Linux x64 Type-2 `.AppImage`:** `LINK VERIFIED`, `RUNTIME VERIFIED` (direct FUSE + `3x --appimage-extract-and-run` + Xvfb `WM_DELETE_WINDOW`/`5x`/`8s` idle), `OWNER ACCEPTANCE PENDING`. Physical Wayland/DRI3/touch/IME/Orca remain open.
+- **macOS arm64 / x64:** Published `lutara-platform 0.1.0-dev.8` stays `BLOCKED` (`dispatch 0.2.0`). Isolated Lutara candidate `e0e9cd0` (`winit 0.31.0-beta.5` / `dispatch2 0.3.1`) is `COMPILE VERIFIED` from Linux (`85/85` Linux pilot tests), while `.dmg` link/sign/runtime remains `BLOCKED` pending macOS/Xcode build host.
+- **Offline hardware backend (`hw_backend.rs` + `hw_workflow.rs` + `modals/flash.rs`):** `SIMULATOR VERIFIED` (`89/89` `--features hardware-sim-backend` tests, `+22,448 B` stripped delta); physical `6B-6B`/`6B-6C` remain `PHYSICAL QUALIFICATION PENDING` (`BLOCKED`).
+- **Overall milestone status:** **PARTIAL** (macOS `.dmg` unavailable without macOS/Xcode host; no fake artifacts generated).

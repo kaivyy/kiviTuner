@@ -73,6 +73,16 @@ Startup & shutdown behavior:
 ## Final Native Test Build & Ed25519 Updater Readiness (`e94242e`)
 
 - **Real Ed25519 Minisign verification:** `updater_model.rs` now uses `minisign-verify = "0.3.0"` over canonical manifest metadata + SHA-256 digest (`signature_crypto_verified: true` only on valid Ed25519 signature against pinned `TEST-ONLY SYNTHETIC` key; live network downloads remain disabled).
-- **OS config directories:** `workspace_persist.rs` supports `KIVITUNER_STATE_DIR`, Windows `%APPDATA%`/`%LOCALAPPDATA%`, macOS `~/Library/Application Support`, and Linux `$XDG_CONFIG_HOME`/`~/.config` with `sync_all()` atomic saves and read-only legacy preference import.
-- **Linux x64 test build:** `15,218,296 B` stripped (`SHA-256 b177034fc2ae5ffee53d0823044ee3f20132fc47587d5aaa764583ba8391af90`, `5` `ldd` libs, `0` private paths, `gitleaks` clean, `hardware-sim-backend` delta `+43,352 B`). Packaged into `kiviTuner-native-linux-x64.zip` (`6,018,331 B`) inside `kiviTuner-Native-Final-Migration-Test-Kit.zip` (`6,110,072 B`, `19` entries, `SHA-256 4cc2b7dacff075ca48b178a9d03a4d424a297653c0369ef6d903e5aaba961b7a`).
-- **Windows x64 & macOS:** See [PLATFORM_BUILD_GUIDE.md](PLATFORM_BUILD_GUIDE.md) (Windows `cargo check` PASS, cross-link blocked by missing `x86_64-w64-mingw32-dlltool`; macOS blocked by `dispatch 0.2.0` license notice).
+- **OS config directories:** `workspace_persist.rs` supports `KIVITUNER_STATE_DIR`, Windows `%APPDATA%`/`%LOCALAPPDATA%` (`kivituner-pilot`), macOS `~/Library/Application Support` (`kivituner-pilot`), and Linux `$XDG_CONFIG_HOME`/`~/.config` (`kivituner-pilot`) with `sync_all()` atomic saves (`LegacyPrefsImport` gated `#[cfg(test)]`).
+- **Historical Linux x64 ZIP build (`e94242e`):** `15,218,296 B` stripped (`SHA-256 b177034fc2ae5ffee53d0823044ee3f20132fc47587d5aaa764583ba8391af90`, `5` `ldd` libs, `0` private paths, `gitleaks` clean, `hardware-sim-backend` delta `+43,352 B`). Packaged into `kiviTuner-native-linux-x64.zip` (`6,018,331 B`) inside `kiviTuner-Native-Final-Migration-Test-Kit.zip` (`6,110,072 B`, `19` entries, `SHA-256 4cc2b7dacff075ca48b178a9d03a4d424a297653c0369ef6d903e5aaba961b7a`).
+
+## Cross-Platform Native Standalone Test Release (`70ced94`, `56baece`)
+
+Milestone status: **PARTIAL** (Windows x64 `.exe` and Linux x64 `.AppImage` built and verified on official published `crates.io` `lutara = "=0.1.0-dev.8"`; macOS `.dmg` artifacts blocked pending a macOS/Xcode build host).
+
+Deliverables in `native-test-release/`:
+- `kiviTuner-native-windows-x64.exe` (`12,169,368 B`, `SHA-256 414d364c618105107dbb163162bec91ea754cdfff67254cabad8da3a9a85b193`): unsigned MinGW-w64 GNU portable release (`lto = "thin"`), embedded icon + `VERSIONINFO` `0.1.16.0` + `PerMonitorV2` DPI manifest, OS DLLs only. Wine 10.0 `RUNTIME VERIFIED` (bench, 12 PPMs, visible `1280x800` Xvfb window); native Windows 10/11 PC and SmartScreen `OWNER ACCEPTANCE PENDING`.
+- `kiviTuner-native-linux-x64.AppImage` (`6,314,488 B`, `SHA-256 c6bf2aac0be51a523fe0c132491396ca32dce5f8d26972293a897a1c3cd8599e`): Type-2 AppImage wrapping `14,342,312 B` stripped binary (`5` OS `ldd` libs, `hardware-sim-backend` delta `+22,448 B`). Direct FUSE, `3x --appimage-extract-and-run --headless-bench`, and Xvfb lifecycle `RUNTIME VERIFIED`.
+- `kiviTuner-Native-Test-Materials.zip` (`2,132,058 B`, `SHA-256 b53556c4087b4982fd9f4be4d21e01fd03d93d0de0ee2c0cd9c672dd73f8bf02`): supplementary materials only (`18` synthetic fixtures, `15` PNG screenshots, licenses, guides, `SHA256SUMS.txt`).
+- `RELEASE-TEST-NOTES.md` and `SHA256SUMS.txt` (`unzip -t`, `sha256sum -c`, privacy/em-dash scan, and `gitleaks dir` all clean).
+- macOS (`arm64`/`x64`): **not fabricated** (`build-macos-dmg.sh --dry-run` verified; isolated Lutara candidate `e0e9cd0` `COMPILE VERIFIED` from Linux with `winit 0.31.0-beta.5` / `dispatch2 0.3.1`). See [PLATFORM_BUILD_GUIDE.md](PLATFORM_BUILD_GUIDE.md).

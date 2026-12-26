@@ -12,8 +12,8 @@ In `pilot-lutara/Cargo.toml`:
 
 Verified dependency hygiene:
 - `cargo tree --no-default-features --locked --offline` contains **zero** `kivi-flashing`, `serialport`, `winreg`, `libloading 0.9`, `tokio`, or `reqwest` entries (only the pre-existing `libloading 0.8.9` pulled transitively by `lutara-platform` / Wayland / `winit`).
-- `hardware-sim-backend` stripped Linux x64 release delta: **`+43,352 B`** (`15,261,648 B` vs `15,218,296 B`).
-- `pilot-lutara/src/hw_backend.rs` inherits `#![forbid(unsafe_code)]`.
+- `hardware-sim-backend` stripped Linux x64 release delta (`lto = "thin"`): **`+22,448 B`** (`14,364,760 B` vs `14,342,312 B`; prior non-LTO baseline was `+43,352 B`).
+- `pilot-lutara/src/hw_backend.rs` inherits `#![forbid(unsafe_code)]` and now has live runtime wiring in `hw_workflow.rs` and `modals/flash.rs` (zero `#[allow(dead_code)]`, `verify_hardware_lock_gate()`, `verification_matrix_rows()`, `validate_dry_run_safety()`, `build_recovery_checkpoint_bytes()`/`inspect_recovery_checkpoint()`, and `run_virtual_ecu_cycle()` behind `hardware-sim-backend`).
 
 ## 2. Reused `kivi-flashing` Modules
 
