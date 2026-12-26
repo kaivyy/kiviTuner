@@ -53,13 +53,16 @@ impl HexTools {
             }
             "search" => {
                 if let Some(needle) = parse_pattern(&self.needle) {
-                    let bytes = rom.as_slice();
-                    let after = self.address.saturating_add(1).min(bytes.len());
-                    let found = bytes[after..]
-                        .windows(needle.len())
-                        .position(|v| v == needle)
-                        .map(|n| n + after)
-                        .or_else(|| bytes.windows(needle.len()).position(|v| v == needle));
+                    let len = rom.len();
+                    let nlen = needle.len();
+                    let found = if nlen == 0 || nlen > len {
+                        None
+                    } else {
+                        let start = self.address.saturating_add(1).min(len);
+                        search_rom_chunked(rom, &needle, start, len).or_else(|| {
+                            search_rom_chunked(rom, &needle, 0, start.saturating_add(nlen).min(len))
+                        })
+                    };
                     if let Some(address) = found {
                         self.address = address;
                         self.input = format!("{address:04X}");
@@ -106,8 +109,11 @@ impl HexTools {
     }
 
     pub fn inspector_line_for_width(&self, rom: &MemoryMap, addr: usize, width: u16) -> String {
-        let bytes = rom.as_slice();
-        let b0 = bytes.get(addr).copied().unwrap_or(0);
+        let b0 = if addr < rom.len() {
+            rom.read_window_vec(addr, 1).first().copied().unwrap_or(0)
+        } else {
+            0
+        };
         let i8v = b0 as i8;
         let u16v = rom.read_value(addr, DType::U16, self.endian).unwrap_or(0.0) as u16;
         let u32v = rom.read_value(addr, DType::U32, self.endian).unwrap_or(0.0) as u32;
@@ -139,6 +145,29 @@ impl HexTools {
             )
         }
     }
+}
+
+fn search_rom_chunked(rom: &MemoryMap, needle: &[u8], start: usize, end: usize) -> Option<usize> {
+    const CHUNK: usize = 256 * 1024;
+    let nlen = needle.len();
+    let end = end.min(rom.len());
+    if start >= end || end - start < nlen {
+        return None;
+    }
+    let overlap = nlen - 1;
+    let mut off = start;
+    while off < end {
+        let take = (end - off).min(CHUNK);
+        let win = rom.read_window_vec(off, take);
+        if let Some(pos) = win.windows(nlen).position(|v| v == needle) {
+            return Some(off + pos);
+        }
+        if off + take >= end {
+            break;
+        }
+        off = off + take - overlap;
+    }
+    None
 }
 
 fn parse_offset(value: &str) -> Option<usize> {

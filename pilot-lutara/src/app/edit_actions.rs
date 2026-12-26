@@ -51,16 +51,25 @@ impl PilotApp {
         self.refresh_edit_inputs();
     }
 
-    /// Polls the single-thread deferred checksum worker only when a job is active.
+    /// Polls the single-thread deferred checksum worker only when a job is active,
+    /// routing completed hashes strictly to the matching `(doc_id, revision)`.
     pub fn poll_hash_worker(&mut self) -> bool {
         if !self.hash_worker.is_busy() {
             return false;
         }
-        if let Some(res) = self
-            .hash_worker
-            .poll_current(self.session.doc_id, self.session.revision())
-        {
+        let Some(res) = self.hash_worker.poll_any_current() else {
+            return false;
+        };
+        if self.session.doc_id == res.key.doc_id && self.session.revision() == res.key.revision {
             self.session.apply_verified_hashes(res.crc32, res.sha256);
+            return true;
+        }
+        if let Some(other) = self
+            .other_docs
+            .iter_mut()
+            .find(|d| d.doc_id == res.key.doc_id && d.revision() == res.key.revision)
+        {
+            other.apply_verified_hashes(res.crc32, res.sha256);
             return true;
         }
         false
@@ -623,13 +632,16 @@ impl PilotApp {
             }
             ("up_footer", "up_verify_local") => {
                 let raw = crate::updater_model::synthetic_up_to_date_manifest();
-                let outcome = crate::updater_model::validate_local_manifest(
+                let outcome = crate::updater_model::validate_local_manifest_and_payload(
                     raw.as_bytes(),
+                    crate::updater_model::synthetic_payload_bytes(),
                     crate::updater_model::CURRENT_APP_VERSION,
+                    crate::updater_model::DEFAULT_PREVIEW_CHANNEL,
+                    crate::updater_model::MAX_SUPPORTED_PROJECT_SCHEMA,
                 );
                 let msg = crate::updater_model::format_outcome(&outcome);
                 self.updater_outcome = Some(outcome);
-                self.push_toast(super::ToastSeverity::Success, msg);
+                self.push_toast(super::ToastSeverity::Info, msg);
                 true
             }
             (_, "flash_write" | "flash_erase" | "autotune_apply" | "ecu_write") => {

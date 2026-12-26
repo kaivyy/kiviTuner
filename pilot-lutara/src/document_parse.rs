@@ -525,29 +525,45 @@ pub(crate) fn plan_axis_breakpoint_write(
     Ok((off, encoded, actual_eng))
 }
 
-/// Plans a diff between `cur` and `target_bytes` as contiguous modified byte spans.
-pub(crate) fn plan_snapshot_diff(
-    cur: &[u8],
+/// Plans a diff between paged `shadow` and `target_bytes` using bounded 256 KiB chunks
+/// so `shadow.flat_cache` is never allocated.
+pub(crate) fn plan_snapshot_diff_mem(
+    shadow: &MemoryMap,
     target_bytes: &[u8],
 ) -> Result<Vec<(usize, Vec<u8>)>, EditError> {
-    if target_bytes.len() != cur.len() {
+    if target_bytes.len() != shadow.len() {
         return Err(EditError::OffsetOutOfBounds {
             offset: target_bytes.len(),
-            size: cur.len(),
+            size: shadow.len(),
         });
     }
-    let mut planned = Vec::new();
-    let mut i = 0usize;
-    while i < cur.len() {
-        if cur[i] == target_bytes[i] {
-            i += 1;
-            continue;
+    const CHUNK: usize = 256 * 1024;
+    let mut planned: Vec<(usize, Vec<u8>)> = Vec::new();
+    let mut off = 0usize;
+    while off < target_bytes.len() {
+        let take = (target_bytes.len() - off).min(CHUNK);
+        let cur = shadow.read_window_vec(off, take);
+        let tgt = &target_bytes[off..off + take];
+        let mut i = 0usize;
+        while i < take {
+            if cur[i] == tgt[i] {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < take && cur[i] != tgt[i] {
+                i += 1;
+            }
+            let abs_start = off + start;
+            if let Some((last_off, last_vec)) = planned.last_mut() {
+                if last_off.saturating_add(last_vec.len()) == abs_start {
+                    last_vec.extend_from_slice(&tgt[start..i]);
+                    continue;
+                }
+            }
+            planned.push((abs_start, tgt[start..i].to_vec()));
         }
-        let start = i;
-        while i < cur.len() && cur[i] != target_bytes[i] {
-            i += 1;
-        }
-        planned.push((start, target_bytes[start..i].to_vec()));
+        off += take;
     }
     Ok(planned)
 }

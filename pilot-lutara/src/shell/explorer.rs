@@ -360,11 +360,12 @@ pub(super) fn explorer(app: &PilotApp, height: u16, k: KiviTokens) -> Card {
                 let row = &rows[i];
                 match row {
                     crate::search_index::ExplorerRow::Group {
+                        cat_idx,
                         category,
                         count,
                         collapsed,
                     } => {
-                        let cat_idx = cats.iter().position(|(_, n, _)| n == category).unwrap_or(0);
+                        let cat_idx = *cat_idx;
                         let gkey = 0x8000_0000_0000_0000u64 | (cat_idx as u64 + 1);
                         let folder_icon = if *collapsed {
                             icons::folder(14)

@@ -281,6 +281,7 @@ impl PilotApp {
 
     /// Closes a specific open document by `doc_id`, preserving remaining documents.
     pub fn close_doc_by_id_immediate(&mut self, doc_id: u64) {
+        self.hash_worker.cancel_doc(doc_id);
         self.doc_view_states.remove(&doc_id);
         if self.session.doc_id == doc_id {
             if let Some(next) = self.other_docs.pop() {
@@ -596,6 +597,8 @@ impl PilotApp {
     /// or raw `.bin` export while requiring an explicit base address for HEX/SREC.
     pub fn execute_save_as(&mut self) {
         self.session.ensure_checksums();
+        // Capture an immutable CoW page snapshot so export reflects exact current state.
+        let snapshot = self.session.shadow().clone();
         let dest = PathBuf::from(self.save_path_input.trim());
         let ext = dest
             .extension()
@@ -605,26 +608,28 @@ impl PilotApp {
         let result = match ext.as_str() {
             "hex" | "ihex" => {
                 let base = self.session.base_address.unwrap_or(0);
+                let flat = snapshot.read_window_vec(0, snapshot.len());
                 crate::hex_srec::export_shadow_to_ihex_atomic(
                     &dest,
                     self.session.source_path.as_deref(),
-                    self.session.shadow().as_slice(),
+                    &flat,
                     base,
                     self.save_overwrite,
                 )
             }
             "s19" | "s28" | "s37" | "srec" | "mot" => {
                 let base = self.session.base_address.unwrap_or(0);
+                let flat = snapshot.read_window_vec(0, snapshot.len());
                 crate::hex_srec::export_shadow_to_srec_atomic(
                     &dest,
                     self.session.source_path.as_deref(),
-                    self.session.shadow().as_slice(),
+                    &flat,
                     base,
                     self.save_overwrite,
                 )
             }
             _ => save_shadow_as(
-                self.session.shadow(),
+                &snapshot,
                 self.session.source_path.as_deref(),
                 &dest,
                 self.save_overwrite,
