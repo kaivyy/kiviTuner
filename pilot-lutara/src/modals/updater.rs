@@ -63,7 +63,9 @@ pub(super) fn updater_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) 
         Some(outcome) => {
             let msg = crate::updater_model::format_outcome(outcome);
             match outcome {
-                crate::updater_model::UpdateCheckOutcome::UpToDate { .. } => (msg, k.ok_tint, k.ok),
+                crate::updater_model::UpdateCheckOutcome::UpToDate { .. } => {
+                    (msg, k.warn_tint, k.warn)
+                }
                 crate::updater_model::UpdateCheckOutcome::UpdateAvailable { .. } => {
                     (msg, k.accent_tint, k.accent)
                 }
@@ -71,10 +73,10 @@ pub(super) fn updater_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) 
             }
         }
         None => (
-            "Offline manifest verifier ready (v0.1.16). Live GitHub update checks are disabled."
+            "Offline structure + SHA-256 verifier ready (v0.1.16). Signatures NOT cryptographically verified offline; live updates disabled."
                 .to_owned(),
-            k.ok_tint,
-            k.ok,
+            k.warn_tint,
+            k.warn,
         ),
     };
     let status_banner = bordered_card(

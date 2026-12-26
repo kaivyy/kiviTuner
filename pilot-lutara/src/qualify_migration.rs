@@ -396,9 +396,12 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
     {
         let mut a = base_app(true, 1280, 800);
         let raw = crate::updater_model::synthetic_up_to_date_manifest();
-        a.updater_outcome = Some(crate::updater_model::validate_local_manifest(
+        a.updater_outcome = Some(crate::updater_model::validate_local_manifest_and_payload(
             raw.as_bytes(),
+            crate::updater_model::synthetic_payload_bytes(),
             crate::updater_model::CURRENT_APP_VERSION,
+            crate::updater_model::DEFAULT_PREVIEW_CHANNEL,
+            crate::updater_model::MAX_SUPPORTED_PROJECT_SCHEMA,
         ));
         a.active_modal = Some(ModalKind::Updater);
         capture(

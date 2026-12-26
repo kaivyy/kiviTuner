@@ -511,3 +511,65 @@ fn synthetic_blind_scan_recall_and_xdf_pairing_runs_without_external_corpus() {
     );
     assert!(hit_u16, "expected 8x12 u16 table near 0x0200");
 }
+
+#[test]
+fn scanner_handles_multi_endian_bounds_and_truncated_roms_safely() {
+    use kivi_scanner::curve_scan::{scan_curves, CurveScanOptions, Endian as ScanEndian};
+    use kivi_scanner::zero_xdf_scan::{scan_16bit_tables_auto_endian, scan_8bit_tables};
+
+    // Empty / tiny / truncated ROMs must never panic or produce out-of-bounds hits.
+    let shapes = [(8usize, 12usize), (6, 8)];
+    for tiny in [vec![], vec![0xFFu8; 3], vec![0x12u8; 31]] {
+        assert!(scan_16bit_tables_auto_endian(&tiny, &shapes, 0, tiny.len()).is_empty());
+        assert!(scan_8bit_tables(&tiny, &shapes, 0, tiny.len()).is_empty());
+        assert!(scan_curves(&tiny, &CurveScanOptions::default()).is_empty());
+    }
+
+    // Little-endian smooth 8x12 u16 table + big-endian curve on mid-entropy background
+    // so the scanner's 4 KiB Z2 block prefilter and ac/smoothness gates both accept it.
+    let mut rom: Vec<u8> = (0..4096usize)
+        .map(|i| ((i.wrapping_mul(13) / 17) % 16) as u8 * 0x10 + 0x05)
+        .collect();
+    for r in 0..8usize {
+        for c in 0..12usize {
+            let v = (1200 + r * 260 + c * 95) as u16;
+            let off = 0x0400 + (r * 12 + c) * 2;
+            rom[off..off + 2].copy_from_slice(&v.to_le_bytes());
+        }
+    }
+    for i in 0..12usize {
+        let v = (500 + i * 250) as u16;
+        let off = 0x0A00 + i * 2;
+        rom[off..off + 2].copy_from_slice(&v.to_be_bytes());
+    }
+    let found_le = scan_16bit_tables_auto_endian(&rom, &shapes, 0, rom.len());
+    for t in &found_le {
+        let end = t.z_address.saturating_add(t.rows * t.cols * 2);
+        assert!(end <= rom.len(), "table hit out of bounds: {t:?}");
+    }
+    assert!(
+        found_le.iter().any(|t| {
+            let end = t.z_address.saturating_add(t.rows * t.cols * 2);
+            t.z_address < 0x0400 + 8 * 12 * 2
+                && end > 0x0400
+                && t.rows == 8
+                && t.cols == 12
+                && format!("{:?}", t.data_format) == "Bits16(LittleEndian)"
+        }),
+        "expected LE 8x12 u16 table overlapping 0x0400..0x04C0 (hits={found_le:?})"
+    );
+    let curves_be = scan_curves(
+        &rom,
+        &CurveScanOptions {
+            min_points: 4,
+            max_points: 20,
+            endian: ScanEndian::Big,
+            include_8bit: false,
+            allow_monotonic: true,
+            ..Default::default()
+        },
+    );
+    for c in &curves_be {
+        assert!(c.address < rom.len(), "curve address out of bounds: {c:?}");
+    }
+}

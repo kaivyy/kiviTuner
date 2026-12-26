@@ -248,6 +248,172 @@ pub(crate) fn run_file_and_scale_bench(
         "pilot_workspace_bench doc_switch_us={doc_switch_us} split_3d_us={split_3d_us} split_wave_us={split_wave_us} detached_popout_us={detached_popout_us} open_close_10x_rss_delta_kib={open_close_10x_rss_delta_kib}"
     );
 
+    // 5. Async hash worker concurrency bench (64 MiB coalescing & UI responsiveness)
+    {
+        let mut h_app = PilotApp::new();
+        h_app.bounds = Rect::new(0, 0, 1280, 800);
+        let (rom_64, xdf_64) = build_synthetic_xdf_with_categories(64 * 1024 * 1024, 64);
+        let (defs_64, rep_64) =
+            parse_xdf_bytes_validated(xdf_64.as_bytes(), &rom_64).map_err(io::Error::other)?;
+        let map_64 = MemoryMap::new(rom_64);
+        h_app.open_new_document(DocumentSession::from_loaded_bin(
+            "SYNTH-64M-HASH.bin",
+            None,
+            map_64,
+            defs_64,
+            Some(rep_64),
+            50,
+        ));
+        let rss_base = read_proc_kib("/proc/self/status", "VmRSS").unwrap_or(0) as i64;
+        let t_ed = Instant::now();
+        let _ = h_app
+            .session
+            .edit_map_cell_text(0, 0, 0, "51.0", DisplayMode::Eng)
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        let edit_us = t_ed.elapsed().as_micros();
+        h_app.sync_sources();
+        let t_ui = Instant::now();
+        h_app.set_measured_view(&mut ui, text);
+        let ui_event_during_hash_us = t_ui.elapsed().as_micros();
+        let res = h_app
+            .hash_worker
+            .wait_current(std::time::Duration::from_secs(30));
+        let rss_after_h = read_proc_kib("/proc/self/status", "VmRSS").unwrap_or(0) as i64;
+        let stats = h_app.hash_worker.stats();
+        let (q_us, c_us, e2e_us) = res
+            .map(|r| (r.queue_delay_us, r.compute_us, r.e2e_us))
+            .unwrap_or((0, 0, 0));
+        let flat_cache_b = h_app.session.shadow().flat_cache_bytes();
+        println!(
+            "pilot_hash_concurrency_bench size=64m edit_us={edit_us} queue_delay_us={q_us} full_hash_ms={:.2} e2e_avail_ms={:.2} ui_event_during_hash_us={ui_event_during_hash_us} flat_cache_b={flat_cache_b} rss_delta_kib={} submitted={} coalesced={} completed={}",
+            c_us as f64 / 1000.0,
+            e2e_us as f64 / 1000.0,
+            rss_after_h - rss_base,
+            stats.submitted,
+            stats.coalesced,
+            stats.completed
+        );
+    }
+
+    // 6. Multi-document 2x 16 MiB RSS + zero flat_cache across Hex inspect/edit/undo/Save As
+    {
+        let mut md = PilotApp::new();
+        md.bounds = Rect::new(0, 0, 1280, 800);
+        let rss0 = read_proc_kib("/proc/self/status", "VmRSS").unwrap_or(0) as i64;
+        md.load_synthetic_dataset(16 * 1024 * 1024, 256, "MD-A.bin");
+        let id_a = md.session.doc_id;
+        md.load_synthetic_dataset(16 * 1024 * 1024, 256, "MD-B.bin");
+        let id_b = md.session.doc_id;
+        let _ = md
+            .hex_tools
+            .inspector_line_for_width(md.session.shadow(), 0x400, 1280);
+        md.hex_tools.needle = "DE AD BE EF".to_owned();
+        let _ = md.hex_tools.navigate("search", md.session.shadow());
+        let _ = md.session.edit_hex_byte(0x400, 0x5A);
+        let _ = md.session.undo();
+        let out_md = tmp_dir.join("md-b-save.bin");
+        let _ = save_shadow_as(md.session.shadow(), None, &out_md, true);
+        let _ = fs::remove_file(&out_md);
+        let flat_a = md
+            .other_docs
+            .iter()
+            .find(|d| d.doc_id == id_a)
+            .map(|d| d.shadow().flat_cache_bytes())
+            .unwrap_or(0);
+        let flat_b = md.session.shadow().flat_cache_bytes();
+        let rss_peak = read_proc_kib("/proc/self/status", "VmRSS").unwrap_or(0) as i64;
+        md.close_doc_by_id_immediate(id_b);
+        md.close_doc_by_id_immediate(id_a);
+        let rss_post = read_proc_kib("/proc/self/status", "VmRSS").unwrap_or(0) as i64;
+        println!(
+            "pilot_multidoc_16m rss_base_kib={rss0} rss_peak_kib={rss_peak} rss_post_close_kib={rss_post} delta_peak_kib={} delta_post_kib={} flat_cache_a={flat_a} flat_cache_b={flat_b}",
+            rss_peak - rss0,
+            rss_post - rss0
+        );
+    }
+
+    // 7. Sustained interaction benchmarks (n=25, P50/P95/P99)
+    {
+        let mut s_app = PilotApp::new();
+        s_app.bounds = Rect::new(0, 0, 1280, 800);
+        fn run_pct(
+            name: &str,
+            app: &mut PilotApp,
+            ui: &mut Ui,
+            text: &mut TextEngine,
+            mut step_fn: impl FnMut(usize, &mut PilotApp, &mut Ui, &mut TextEngine),
+        ) {
+            let mut samples = Vec::with_capacity(25);
+            for i in 0..25 {
+                let t = Instant::now();
+                step_fn(i, app, ui, text);
+                samples.push(t.elapsed().as_micros());
+            }
+            samples.sort_unstable();
+            println!(
+                "pilot_sustained_bench op={name} n=25 p50_us={} p95_us={} p99_us={} max_us={}",
+                samples[12], samples[23], samples[24], samples[24]
+            );
+        }
+        s_app.set_mode(crate::app::WorkspaceMode::SplitWave);
+        run_pct(
+            "split_wave_pan_zoom",
+            &mut s_app,
+            &mut ui,
+            text,
+            |i, a, u, t| {
+                a.waveform.offset = (i * 64) % 4096;
+                a.set_measured_view(u, t);
+                let _ = render_scene(u, t, a.active_theme(), a.bounds);
+            },
+        );
+        s_app.set_mode(crate::app::WorkspaceMode::Split3D);
+        run_pct(
+            "split_3d_orbit_pan",
+            &mut s_app,
+            &mut ui,
+            text,
+            |i, a, u, t| {
+                a.surface_3d.yaw = (i as f64) * 5.0;
+                a.surface_3d.pitch = 25.0 + (i as f64) * 0.8;
+                a.set_measured_view(u, t);
+                let _ = render_scene(u, t, a.active_theme(), a.bounds);
+            },
+        );
+        s_app.set_mode(crate::app::WorkspaceMode::Table2D);
+        run_pct("heatmap_scroll", &mut s_app, &mut ui, text, |i, a, u, t| {
+            a.explorer_scroll_px = (i as i32) * 24;
+            a.set_measured_view(u, t);
+            let _ = render_scene(u, t, a.active_theme(), a.bounds);
+        });
+        run_pct(
+            "window_resize_sweep",
+            &mut s_app,
+            &mut ui,
+            text,
+            |i, a, u, t| {
+                let w = 960 + ((i % 5) as i32) * 96;
+                let h = 640 + ((i % 4) as i32) * 50;
+                a.bounds = Rect::new(0, 0, w, h);
+                a.set_measured_view(u, t);
+                let _ = render_scene(u, t, a.active_theme(), a.bounds);
+            },
+        );
+        s_app.bounds = Rect::new(0, 0, 1280, 800);
+        s_app.active_modal = Some(ModalKind::Telemetry);
+        run_pct(
+            "telemetry_sim_tick",
+            &mut s_app,
+            &mut ui,
+            text,
+            |_i, a, u, t| {
+                a.parity.hw_sim.poll();
+                a.set_measured_view(u, t);
+                let _ = render_scene(u, t, a.active_theme(), a.bounds);
+            },
+        );
+    }
+
     let _ = fs::remove_dir_all(&tmp_dir);
     Ok(())
 }
