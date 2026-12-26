@@ -47,7 +47,7 @@ pub(super) fn about_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
                                     .label(
                                         Label::themed(
                                             "ab_s",
-                                            "Native Rust edition powered by Lutara 0.1.0-dev.6 (CPU profile)",
+                                            "Native Rust edition powered by Lutara 0.1.0-dev.7 (CPU profile)",
                                         )
                                         .text_style(sans(10, k.muted)),
                                     ),
@@ -62,7 +62,7 @@ pub(super) fn about_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
                             .row(modal_kv(
                                 "ab2",
                                 "Runtime Mode",
-                                "Lutara 0.1.0-dev.6 (CPU Read-Only)".into(),
+                                "Lutara 0.1.0-dev.7 (CPU Offline Editing)".into(),
                                 k,
                             ))
                             .row(modal_kv(
@@ -209,7 +209,7 @@ pub(super) fn session_scope(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) 
                 .row(modal_kv(
                     "ss6",
                     "Lutara Pin",
-                    "lutara =0.1.0-dev.6 (crates.io)".into(),
+                    "lutara =0.1.0-dev.7 (crates.io)".into(),
                     k,
                 )),
             k.bg,
@@ -259,8 +259,16 @@ pub(super) fn unsaved_changes(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens
             .row(
                 Row::new("unsaved_actions")
                     .align(Align::Center)
-                    .spacing(0, 8)
+                    .spacing(0, 6)
                     .button(action_btn("stay_editing", "Keep Editing", true, false, k))
+                    .width(Width::Content)
+                    .button(tint_btn(
+                        "save_as_continue",
+                        "Save As & Continue",
+                        false,
+                        false,
+                        k,
+                    ))
                     .width(Width::Content)
                     .button(tint_btn(
                         "revert_continue",

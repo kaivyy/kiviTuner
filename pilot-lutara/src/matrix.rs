@@ -252,11 +252,17 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         app.display_mode,
         app.matrix_compare,
     );
-    let compact_cols = width < 640;
-    source.axis_width = if compact_cols { 68 } else { 78 };
+    let compact_cols = width < 640 || app.matrix_compact;
+    source.axis_width = if compact_cols { 62 } else { 78 };
     let inner_w = width.saturating_sub(2).max(200);
-    source.cell_width =
-        ((inner_w.saturating_sub(source.axis_width + 16)) / def.cols.max(1) as u16).clamp(56, 80);
+    let raw_cw = (inner_w.saturating_sub(source.axis_width + 18)) / def.cols.max(1) as u16;
+    source.cell_width = if app.matrix_fit {
+        raw_cw.clamp(40, 80)
+    } else if app.matrix_compact {
+        raw_cw.clamp(48, 66)
+    } else {
+        raw_cw.clamp(56, 80)
+    };
     let (min_v, avg_v, max_v) = source.stats();
     let unit = if matches!(app.display_mode, DisplayMode::RawDec | DisplayMode::RawHex) {
         "raw"
@@ -266,10 +272,13 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         def.scaling.unit.as_str()
     };
 
+    let row_h = if app.matrix_compact { 22u16 } else { 26u16 };
+    let hdr_h = if app.matrix_compact { 24u16 } else { 28u16 };
     let show_curve = is_1d || app.show_slice_chart;
     let curve_h = if show_curve { 154u16 } else { 0 };
-    let chrome_reserve = 186u16 + curve_h;
-    let natural_grid_h = (def.rows * 26 + 30) as u16;
+    let chrome_reserve = 204u16 + curve_h;
+    // Reserve 18px horizontal scrollbar clearance so the final heatmap row never clips.
+    let natural_grid_h = (def.rows as u16 * row_h) + hdr_h + 18;
     let grid_h = if app.matrix_detail {
         height.saturating_sub(chrome_reserve).max(150)
     } else {
@@ -309,8 +318,8 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
     } else {
         DataGrid::new("matrix", label, Arc::new(source))
             .height(grid_h)
-            .row_height(26)
-            .header_height(28)
+            .row_height(row_h)
+            .header_height(hdr_h)
             .frozen(0, 1)
             .style(grid_style)
     };
@@ -506,6 +515,22 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
     if width >= 580 {
         toolbar = toolbar
             .button(action_btn(
+                "compact_toggle",
+                if app.matrix_compact { "Dense" } else { "Std" },
+                app.matrix_compact,
+                false,
+                k,
+            ))
+            .width(Width::Content)
+            .button(action_btn(
+                "fit_toggle",
+                if app.matrix_fit { "Fit" } else { "Auto" },
+                app.matrix_fit,
+                false,
+                k,
+            ))
+            .width(Width::Content)
+            .button(action_btn(
                 "slice",
                 if show_curve { "Curve On" } else { "Curve" },
                 show_curve,
@@ -523,14 +548,14 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
             .width(Width::Content);
     }
 
-    // Row 4: Focused-cell inline offline editor bar
+    // Row 4: Focused-cell inline offline editor bar (hides Axis BP inputs when narrow < 640px)
     let (fr, fc) = app.matrix_focused_cell;
     let cell_addr = def.address + (fr * def.cols + fc) * def.dtype.byte_size();
     let (_, _, stock_eng, cell_changed) = app
         .session
         .read_cell(app.selected_map, fr, fc)
         .unwrap_or((0.0, 0.0, 0.0, false));
-    let edit_row = Row::new("matrix_edit")
+    let mut edit_row = Row::new("matrix_edit")
         .align(Align::Center)
         .spacing(0, 5)
         .label(
@@ -549,43 +574,47 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
                 .text_style(mono(11, k.ink))
                 .surface(input_surface(k)),
         )
-        .width(Width::Fixed(96))
+        .width(Width::Fixed(if width < 640 { 76 } else { 96 }))
         .button(action_btn("apply_cell", "Apply", true, def.read_only, k))
         .width(Width::Content)
         .button(action_btn("cancel_cell", "Cancel", false, false, k))
         .width(Width::Content)
         .button(action_btn("revert_cell", "Orig", false, !cell_changed, k))
-        .width(Width::Content)
-        .button(action_btn(
-            "axis_toggle_xy",
-            if app.parity.axis_is_y {
-                "Axis Y"
-            } else {
-                "Axis X"
-            },
-            false,
-            false,
-            k,
-        ))
-        .width(Width::Content)
-        .text_input(
-            TextInput::new("axis_idx", "Axis index", &app.parity.axis_index_input)
-                .hide_label(true)
-                .placeholder("idx")
-                .text_style(mono(10, k.ink))
-                .surface(input_surface(k)),
-        )
-        .width(Width::Fixed(36))
-        .text_input(
-            TextInput::new("axis_val", "Axis value", &app.parity.axis_value_input)
-                .hide_label(true)
-                .placeholder("bp")
-                .text_style(mono(10, k.ink))
-                .surface(input_surface(k)),
-        )
-        .width(Width::Fixed(58))
-        .button(action_btn("axis_apply", "Set BP", false, def.read_only, k))
-        .width(Width::Content)
+        .width(Width::Content);
+    if width >= 640 {
+        edit_row = edit_row
+            .button(action_btn(
+                "axis_toggle_xy",
+                if app.parity.axis_is_y {
+                    "Axis Y"
+                } else {
+                    "Axis X"
+                },
+                false,
+                false,
+                k,
+            ))
+            .width(Width::Content)
+            .text_input(
+                TextInput::new("axis_idx", "Axis index", &app.parity.axis_index_input)
+                    .hide_label(true)
+                    .placeholder("idx")
+                    .text_style(mono(10, k.ink))
+                    .surface(input_surface(k)),
+            )
+            .width(Width::Fixed(36))
+            .text_input(
+                TextInput::new("axis_val", "Axis value", &app.parity.axis_value_input)
+                    .hide_label(true)
+                    .placeholder("bp")
+                    .text_style(mono(10, k.ink))
+                    .surface(input_surface(k)),
+            )
+            .width(Width::Fixed(58))
+            .button(action_btn("axis_apply", "Set BP", false, def.read_only, k))
+            .width(Width::Content);
+    }
+    let edit_row = edit_row
         .label(Label::themed("me_sp", ""))
         .width(Width::flex(1));
 

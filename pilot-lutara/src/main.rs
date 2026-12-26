@@ -15,6 +15,7 @@ mod domain_diff;
 mod file_workflow;
 mod fixture;
 mod formats_import;
+mod hash_worker;
 mod hex_srec;
 mod hex_tools;
 mod hw_sim;
@@ -38,6 +39,7 @@ mod search_index;
 mod shell;
 mod surface3d;
 mod theme;
+mod updater_model;
 mod views;
 mod waveform;
 mod windows;
@@ -143,6 +145,8 @@ mod edit_tests;
 mod file_workflow_tests;
 #[cfg(test)]
 mod hw_sim_tests;
+#[cfg(test)]
+mod interaction_tests;
 #[cfg(test)]
 mod parity_workflows_tests;
 #[cfg(test)]

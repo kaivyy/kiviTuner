@@ -1,6 +1,6 @@
 use kivi_defs::MapKind;
 use lutara::prelude::*;
-use lutara::{ButtonStyle, Card, Column, Label, Row, Width};
+use lutara::{ButtonStyle, Card, Column, Label, Row, ScrollArea, Width};
 
 use crate::app::{PilotApp, ScannerTab};
 use crate::fixture::short_sha;
@@ -38,7 +38,7 @@ fn kv_row(
         .width(Width::flex(1))
 }
 
-pub fn inspector(app: &PilotApp, _height: u16) -> Card {
+pub fn inspector(app: &PilotApp, height: u16) -> Card {
     let k = app.tokens();
     let s = &app.session;
     let def = &s.defs[app.selected_map];
@@ -410,19 +410,30 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
         .card(csum_card)
         .card(ledger_card);
 
+    let scroll_h = height.saturating_sub(35).max(120);
+    let est_extent = 740 + (commits.len().min(3) as i32 * 24) + (clusters.len().min(4) as i32 * 26);
+    let scroll = ScrollArea::new(
+        "insp_scroll",
+        "Inspector content",
+        scroll_h,
+        est_extent,
+        app.inspector_scroll_px,
+        body,
+    );
+
     panel(
         "Inspector",
         Column::nested("inspector_root")
             .spacing(0, 0)
             .row(title_bar)
             .separator(Separator::new("insp_div"))
-            .column(body),
+            .scroll_area(scroll),
         k.surface,
         0,
     )
 }
 
-pub fn scanner(app: &PilotApp, _height: u16) -> Card {
+pub fn scanner(app: &PilotApp, height: u16) -> Card {
     let k = app.tokens();
     let sens_label = match app.scanner_sensitivity {
         0 => "Low",
@@ -590,20 +601,30 @@ pub fn scanner(app: &PilotApp, _height: u16) -> Card {
         list = list.card(card);
     }
 
+    let shown_cards = app.domain.scanner_results.len().min(24) as i32;
+    let scroll_h = height.saturating_sub(35).max(120);
+    let est_extent = (220 + shown_cards * 108).max(i32::from(scroll_h));
+    let scroll = ScrollArea::new(
+        "scn_scroll",
+        "Scanner content",
+        scroll_h,
+        est_extent,
+        app.scanner_scroll_px,
+        Column::nested("scn_body")
+            .spacing(8, 8)
+            .row(tabs)
+            .row(scan_ctrl)
+            .row(sens_row)
+            .column(list),
+    );
+
     panel(
         "Scanner",
         Column::nested("scanner_root")
             .spacing(0, 0)
             .row(title_bar)
             .separator(Separator::new("scn_div"))
-            .column(
-                Column::nested("scn_body")
-                    .spacing(8, 8)
-                    .row(tabs)
-                    .row(scan_ctrl)
-                    .row(sens_row)
-                    .column(list),
-            ),
+            .scroll_area(scroll),
         k.surface,
         0,
     )

@@ -5,12 +5,16 @@ use super::*;
 impl PilotApp {
     pub fn activate(&mut self, id: ElementId, ui: &mut Ui) -> bool {
         if let Some(next_offset) = ui.scroll_change(id) {
-            if id.scope() == "exp_list" {
-                self.explorer_scroll_px = next_offset.max(0);
-                self.remember_view(ui);
-                self.set_view(ui);
-                return true;
-            }
+            let slot = match id.scope() {
+                "exp_list" => &mut self.explorer_scroll_px,
+                "insp_scroll" => &mut self.inspector_scroll_px,
+                "scn_scroll" => &mut self.scanner_scroll_px,
+                _ => return false,
+            };
+            *slot = next_offset.max(0);
+            self.remember_view(ui);
+            self.set_view(ui);
+            return true;
         }
         if let Some(change) = ui.take_text_change(id) {
             if self.handle_parity_text_change(id.scope(), id.key(), &change.value) {
@@ -369,6 +373,14 @@ impl PilotApp {
                 }
                 "slice" => {
                     self.show_slice_chart = !self.show_slice_chart;
+                    true
+                }
+                "compact_toggle" => {
+                    self.matrix_compact = !self.matrix_compact;
+                    true
+                }
+                "fit_toggle" => {
+                    self.matrix_fit = !self.matrix_fit;
                     true
                 }
                 "detail" => {

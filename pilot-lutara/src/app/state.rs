@@ -289,7 +289,7 @@ impl ModalKind {
             Self::SmartOpen => [640, 440],
             Self::ExportChecksum => [620, 360],
             Self::SessionScope => [520, 350],
-            Self::UnsavedChanges => [500, 260],
+            Self::UnsavedChanges => [620, 260],
             Self::Preferences => [620, 400],
         }
     }

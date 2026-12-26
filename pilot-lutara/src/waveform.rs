@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use kivi_core::types::{DType, Endian};
 use lutara::prelude::*;
-use lutara::{Canvas, Custom, Ink, Path, Rect, Stroke};
+use lutara::{Custom, Rect};
 
 use crate::app::PilotApp;
 use crate::fixture::{PilotFixture, SegmentClass};
@@ -556,48 +556,34 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
             }
         }
 
-        // Build connected min/max envelope polygon + anti-aliased polyline trace
+        // Fast crisp min/max envelope bars + mid-connection bars (zero per-frame Canvas rasterizer)
         let bytes = shadow_rom.read_window_vec(samples.start, samples.len());
         let bytes = bytes.as_slice();
         let bins = (plot_w as usize).clamp(2, MAX_BINS);
-        let mut upper = Vec::with_capacity(bins);
-        let mut lower = Vec::with_capacity(bins);
         let stride = if wide { 2 } else { 1 };
         let count = bins.min(bytes.len() / stride).max(1);
+        let bar_w = ((plot_w as f64) / count as f64).ceil().max(1.0) as i32;
+        let fill_col = k.accent.opacity(96);
+        let mut prev_mid: Option<i32> = None;
         envelope(bytes, wide, be, bins, |col, min, max| {
-            let x = f64::from(left)
-                + f64::from(plot_w) * (col as f64 / (count.saturating_sub(1).max(1)) as f64);
-            let y_top = f64::from(top) + (1.0 - max) * f64::from(plot_h);
-            let y_bot = f64::from(top) + (1.0 - min) * f64::from(plot_h);
-            upper.push([x, y_top]);
-            lower.push([x, y_bot]);
-        });
-        if !upper.is_empty() {
-            let mut canvas = Canvas::new(ctx.scene, ctx.clip, ctx.text.scale())
-                .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
-            if upper.len() >= 2 {
-                let mut band = Path::new();
-                band.move_to(upper[0]);
-                for &pt in &upper[1..] {
-                    band.line_to(pt);
-                }
-                for &pt in lower.iter().rev() {
-                    band.line_to(pt);
-                }
-                band.close();
-                let _ = canvas.draw(&band, Ink::Fill, k.accent.opacity(58));
-                let _ = canvas.draw(
-                    &Path::polyline(&upper),
-                    Ink::Stroke(Stroke::new(1.5)),
-                    k.accent,
-                );
-                let _ = canvas.draw(
-                    &Path::polyline(&lower),
-                    Ink::Stroke(Stroke::new(1.0)),
-                    k.accent.opacity(165),
-                );
+            let x = left + ((col * plot_w as usize) / count) as i32;
+            let y_top = top + ((1.0 - max) * f64::from(plot_h)).round() as i32;
+            let y_bot = top + ((1.0 - min) * f64::from(plot_h)).round() as i32;
+            let h = (y_bot - y_top).max(1);
+            ctx.scene
+                .rect(Rect::new(x, y_top, bar_w, h), ctx.clip, fill_col);
+            // Crisp upper crest pixel + vertical connector to previous sample mid
+            ctx.scene
+                .rect(Rect::new(x, y_top, bar_w.max(1), 2), ctx.clip, k.accent);
+            let mid = (y_top + y_bot) / 2;
+            if let Some(pm) = prev_mid {
+                let cy0 = pm.min(mid);
+                let ch = (pm - mid).abs().max(1);
+                ctx.scene
+                    .rect(Rect::new(x, cy0, 1, ch), ctx.clip, k.accent.opacity(165));
             }
-        }
+            prev_mid = Some(mid);
+        });
         Ok(())
     });
 

@@ -49,7 +49,14 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         let poll_changed = a.poll_file_loader();
         let scan_changed = a.poll_scanner_worker();
         let sim_changed = a.poll_hw_sim();
-        if drop_changed || act_changed || wid_changed || poll_changed || scan_changed || sim_changed
+        let hash_changed = a.poll_hash_worker();
+        if drop_changed
+            || act_changed
+            || wid_changed
+            || poll_changed
+            || scan_changed
+            || sim_changed
+            || hash_changed
         {
             a.set_measured_view(ui, &mut text_m_act.borrow_mut());
         }
@@ -63,6 +70,7 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         let _ = a.poll_file_loader();
         let _ = a.poll_scanner_worker();
         let _ = a.poll_hw_sim();
+        let _ = a.poll_hash_worker();
         render_scene(
             ui,
             &mut text_m_paint.borrow_mut(),

@@ -690,43 +690,88 @@ pub(super) fn afr_lambda_bar(afr: f64, k: KiviTokens) -> Custom {
 
 pub(super) fn trend_oscilloscope(s: TelemetryScenario, k: KiviTokens) -> Custom {
     let (rpm_hist, afr_hist) = build_trend_history(s);
-    Custom::graphic("osc_trend", "Live trend buffer oscilloscope", 640, 74).paint(move |ctx| {
+    Custom::graphic("osc_trend", "Live trend buffer oscilloscope", 640, 88).paint(move |ctx| {
         let [l, t, r, b] = ctx.bounds.edges();
-        let w = f64::from((r - l).max(1));
-        let h = f64::from((b - t).max(1));
         ctx.scene.rounded_rect(ctx.bounds, ctx.clip, 5, k.bg);
         ctx.scene
             .rounded_border(ctx.bounds, ctx.clip, 5, 1, k.border_subtle);
+
+        let plot_l = l + 36;
+        let plot_r = r - 30;
+        let plot_t = t + 6;
+        let plot_b = b - 18;
+        let uw = f64::from((plot_r - plot_l).max(1));
+        let uh = f64::from((plot_b - plot_t).max(1));
+
+        // Left RPM axis ticks (12k / 6k / 0) & right AFR ticks (20 / 15 / 10)
+        for (frac, rpm_lbl, afr_lbl) in
+            [(0.0_f64, "12k", "20"), (0.5, "6k", "15"), (1.0, "0", "10")]
+        {
+            let ty = (f64::from(plot_t) + uh * frac).round() as i32 - 5;
+            ctx.text.append_text_right(
+                ctx.scene,
+                rpm_lbl,
+                mono(8, k.accent),
+                Rect::new(l + 2, ty, 30, 11),
+                ctx.clip,
+            )?;
+            ctx.text.append_text(
+                ctx.scene,
+                afr_lbl,
+                mono(8, k.ok),
+                Rect::new(plot_r + 4, ty, 24, 11),
+                ctx.clip,
+            )?;
+        }
+
+        // Bottom time axis ticks (100 frames @ 20 Hz = 5.0 s)
+        ctx.text.append_text(
+            ctx.scene,
+            "-5.0s",
+            mono(8, k.muted),
+            Rect::new(plot_l, plot_b + 3, 40, 12),
+            ctx.clip,
+        )?;
+        ctx.text.append_text_centered(
+            ctx.scene,
+            "-2.5s",
+            mono(8, k.muted),
+            Rect::new((plot_l + plot_r) / 2 - 22, plot_b + 3, 44, 12),
+            ctx.clip,
+        )?;
+        ctx.text.append_text_right(
+            ctx.scene,
+            "Now",
+            mono(8, k.muted),
+            Rect::new(plot_r - 36, plot_b + 3, 36, 12),
+            ctx.clip,
+        )?;
 
         let mut canvas = Canvas::new(ctx.scene, ctx.clip, ctx.text.scale())
             .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
 
         // Dashed midline
-        let mid_y = f64::from(t) + h * 0.5;
-        let mut x = f64::from(l) + 6.0;
-        while x < f64::from(r) - 8.0 {
+        let mid_y = f64::from(plot_t) + uh * 0.5;
+        let mut x = f64::from(plot_l) + 4.0;
+        while x < f64::from(plot_r) - 6.0 {
             let mut dash = Path::new();
             dash.move_to([x, mid_y]);
-            dash.line_to([(x + 8.0).min(f64::from(r) - 6.0), mid_y]);
+            dash.line_to([(x + 8.0).min(f64::from(plot_r) - 4.0), mid_y]);
             let _ = canvas.draw(&dash, Ink::Stroke(Stroke::new(0.8)), k.border.opacity(145));
             x += 14.0;
         }
 
         // Filled RPM area
-        let pad_x = 4.0;
-        let pad_y = 6.0;
-        let uw = (w - pad_x * 2.0).max(1.0);
-        let uh = (h - pad_y * 2.0).max(1.0);
         let mut area = Path::new();
         let mut rpm_line = Path::new();
         let mut afr_line = Path::new();
         let n = rpm_hist.len().max(2);
         for i in 0..n {
-            let px = f64::from(l) + pad_x + (i as f64 / (n - 1) as f64) * uw;
-            let py_rpm = f64::from(b) - pad_y - (rpm_hist[i] / MAX_RPM) * uh;
-            let py_afr = f64::from(b) - pad_y - ((afr_hist[i] - 10.0) / 10.0) * uh;
+            let px = f64::from(plot_l) + (i as f64 / (n - 1) as f64) * uw;
+            let py_rpm = f64::from(plot_b) - (rpm_hist[i] / MAX_RPM) * uh;
+            let py_afr = f64::from(plot_b) - ((afr_hist[i] - 10.0) / 10.0) * uh;
             if i == 0 {
-                area.move_to([px, f64::from(b) - pad_y]);
+                area.move_to([px, f64::from(plot_b)]);
                 area.line_to([px, py_rpm]);
                 rpm_line.move_to([px, py_rpm]);
                 afr_line.move_to([px, py_afr]);
@@ -736,7 +781,7 @@ pub(super) fn trend_oscilloscope(s: TelemetryScenario, k: KiviTokens) -> Custom 
                 afr_line.line_to([px, py_afr]);
             }
         }
-        area.line_to([f64::from(l) + pad_x + uw, f64::from(b) - pad_y]);
+        area.line_to([f64::from(plot_r), f64::from(plot_b)]);
         area.close();
         let _ = canvas.draw(&area, Ink::Fill, k.accent.opacity(42));
         let _ = canvas.draw(&rpm_line, Ink::Stroke(Stroke::new(1.8)), k.accent);

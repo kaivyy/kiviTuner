@@ -65,10 +65,19 @@ pub(super) fn menu_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
 
     let dirty = app.session.is_dirty();
     let edited_bytes = app.session.changed_byte_count();
+    let dirty_cells = app.session.map_changed_cell_count(app.selected_map);
+    let tx_count = app.session.undo_status().undo_count;
     let crc_verified = app.session.shadow_crc32_verified();
-    let (crc_pill_txt, crc_pill_bg, crc_pill_fg) = match crc_verified {
-        Some(c) => (format!("CRC 0x{c:08X}"), k.ok_tint, k.ok),
-        None => ("CRC PENDING".to_owned(), k.accent_tint, k.accent),
+    let (crc_pill_txt, crc_pill_bg, crc_pill_fg) = if dirty {
+        match crc_verified {
+            Some(c) => (format!("CRC 0x{c:08X} (edited)"), k.warn_tint, k.warn),
+            None => ("CRC: Unverified (edited)".to_owned(), k.warn_tint, k.warn),
+        }
+    } else {
+        match crc_verified {
+            Some(c) => (format!("CRC 0x{c:08X}"), k.ok_tint, k.ok),
+            None => ("CRC PENDING".to_owned(), k.accent_tint, k.accent),
+        }
     };
     let pills = if vw >= 1040 && app.document.has_rom() {
         Row::new("menu_pills")
@@ -85,7 +94,7 @@ pub(super) fn menu_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
             .width(Width::Content)
             .button(pill_btn(
                 "deltas",
-                &format!("{edited_bytes} edits"),
+                &format!("{dirty_cells}c · {edited_bytes}B · {tx_count}tx"),
                 if dirty { k.warn_tint } else { k.elevated },
                 if dirty { k.warn } else { k.secondary },
                 None,
@@ -843,12 +852,20 @@ pub(super) fn status_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
 
     if vw >= 780 {
         let info = if app.document.has_rom() {
-            let crc_disp = match app.session.shadow_crc32_verified() {
-                Some(c) => format!("0x{c:08X}"),
-                None => "PENDING".to_owned(),
+            let crc_disp = if dirty {
+                match app.session.shadow_crc32_verified() {
+                    Some(c) => format!("0x{c:08X}*"),
+                    None => "Unverified".to_owned(),
+                }
+            } else {
+                match app.session.shadow_crc32_verified() {
+                    Some(c) => format!("0x{c:08X}"),
+                    None => "PENDING".to_owned(),
+                }
             };
+            let dcells = app.session.map_changed_cell_count(app.selected_map);
             format!(
-                "CRC32 {crc_disp}  |  {} edited B  |  U:{}/R:{}",
+                "CRC32 {crc_disp}  |  {dcells}c / {}B  |  U:{}/R:{}",
                 app.session.changed_byte_count(),
                 undo.undo_count,
                 undo.redo_count
@@ -881,16 +898,27 @@ pub(super) fn status_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
             crate::app::ToastSeverity::Error => (k.danger_tint, k.danger),
             crate::app::ToastSeverity::Info => (k.accent_tint, k.accent),
         };
-        let msg: String = toast.text.chars().take(48).collect();
+        let max_chars = if vw >= 1200 { 38 } else { 24 };
+        let msg: String = if toast.text.chars().count() > max_chars {
+            let cut: String = toast
+                .text
+                .chars()
+                .take(max_chars.saturating_sub(3))
+                .collect();
+            format!("{cut}...")
+        } else {
+            toast.text.clone()
+        };
+        let chip_w = ((msg.chars().count() as u16) * 7 + 16).min(300);
         row = row
             .row(
                 Row::new("toast_bar")
                     .align(Align::Center)
-                    .spacing(0, 4)
+                    .spacing(0, 6)
                     .card(badge_chip("toast_msg", &msg, bg, fg))
-                    .width(Width::Content)
+                    .width(Width::Fixed(chip_w))
                     .button(pill_btn("toast_dismiss", "x", bg, fg, None, k))
-                    .width(Width::Content),
+                    .width(Width::Fixed(22)),
             )
             .width(Width::Content);
     }

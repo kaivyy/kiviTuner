@@ -147,7 +147,7 @@ impl DocumentSession {
         } else {
             let mut sum = 0u8;
             let mut off = 0usize;
-            let mut crc_hasher = !0u32;
+            let mut crc_hasher = 0u32;
             while off < len {
                 let take = (len - off).min(256 * 1024);
                 let chunk = rom.read_window_vec(off, take);
@@ -157,7 +157,7 @@ impl DocumentSession {
                 crc_hasher = crc32_update(crc_hasher, &chunk);
                 off += take;
             }
-            (!crc_hasher, sum, rom.hashes().sha256.clone())
+            (crc_hasher, sum, rom.hashes().sha256.clone())
         };
         let shadow = rom.clone();
         let donor_compare = rom.clone();
@@ -339,7 +339,7 @@ impl DocumentSession {
             return;
         }
         let len = self.shadow.len();
-        let mut crc_state = !0u32;
+        let mut crc_state = 0u32;
         let mut off = 0usize;
         while off < len {
             let take = (len - off).min(256 * 1024);
@@ -347,9 +347,16 @@ impl DocumentSession {
             crc_state = crc32_update(crc_state, &chunk);
             off += take;
         }
-        self.shadow_crc32 = !crc_state;
+        self.shadow_crc32 = crc_state;
         self.shadow.recompute_hashes();
         self.shadow_sha256 = self.shadow.hashes().sha256.clone();
+        self.checksum_freshness = ChecksumFreshness::Verified;
+    }
+
+    /// Applies an off-thread verified checksum result matching the active revision.
+    pub fn apply_verified_hashes(&mut self, crc32: u32, sha256: String) {
+        self.shadow_crc32 = crc32;
+        self.shadow_sha256 = sha256;
         self.checksum_freshness = ChecksumFreshness::Verified;
     }
 

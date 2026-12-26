@@ -56,7 +56,7 @@ impl KiviTokens {
         elevated: rgb(0x181F2B),
         border_subtle: rgb(0x1B2433),
         border: rgb(0x243044),
-        border_strong: rgb(0x334155),
+        border_strong: rgb(0x64748B),
         ink: rgb(0xF1F5F9),
         secondary: rgb(0xB6C2D4),
         muted: rgb(0x94A3B8),
@@ -424,4 +424,47 @@ pub fn input_surface(k: KiviTokens) -> SurfaceStyle {
         .border(k.border)
         .focus(k.accent)
         .radius(4)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dark_and_light_tokens_meet_wcag_aa_and_nontext_contrast() {
+        for (name, t) in [("dark", KiviTokens::DARK), ("light", KiviTokens::LIGHT)] {
+            for (bg_name, bg) in [
+                ("bg", t.bg),
+                ("surface", t.surface),
+                ("elevated", t.elevated),
+            ] {
+                for (fg_name, fg) in [
+                    ("ink", t.ink),
+                    ("secondary", t.secondary),
+                    ("muted", t.muted),
+                ] {
+                    let r = fg.contrast_ratio(bg);
+                    assert!(
+                        r >= 4.5,
+                        "{name} {fg_name} on {bg_name} contrast {r:.2} < 4.5"
+                    );
+                }
+            }
+            for (pair, fg, bg) in [
+                ("accent", t.accent, t.accent_tint),
+                ("ok", t.ok, t.ok_tint),
+                ("warn", t.warn, t.warn_tint),
+                ("danger", t.danger, t.danger_tint),
+                ("accent_fg", t.accent_fg, t.accent),
+            ] {
+                let r = fg.contrast_ratio(bg);
+                assert!(r >= 4.5, "{name} {pair} contrast {r:.2} < 4.5");
+            }
+            let border_r = t.border_strong.contrast_ratio(t.surface);
+            assert!(
+                border_r >= 3.0,
+                "{name} border_strong on surface non-text contrast {border_r:.2} < 3.0"
+            );
+        }
+    }
 }

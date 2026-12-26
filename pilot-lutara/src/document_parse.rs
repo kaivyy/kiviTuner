@@ -358,16 +358,9 @@ pub(crate) fn cluster_from_offsets(
         .collect()
 }
 
-/// Streaming IEEE 802.3 CRC32 update (matches `kivi_checksum::compute_crc32` without flattening).
-pub(crate) fn crc32_update(mut crc: u32, data: &[u8]) -> u32 {
-    for &byte in data {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    crc
+/// Streaming IEEE 802.3 CRC32 update backed by `crc32fast` (`initial = 0`, finalized output).
+pub(crate) fn crc32_update(crc: u32, data: &[u8]) -> u32 {
+    kivi_checksum::compute_crc32_with_initial(data, crc)
 }
 
 pub(crate) fn window_mod256(mem: &MemoryMap, ranges: &[(usize, usize)]) -> u8 {

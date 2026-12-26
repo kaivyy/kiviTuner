@@ -75,9 +75,15 @@ pub(crate) fn run_headless_bench() -> io::Result<()> {
         }
         let cold_hash = fnv1a_64(surface.rgba());
 
-        let t_warm = Instant::now();
-        surface.render(&scene);
-        let warm_us = t_warm.elapsed().as_micros();
+        let mut warm_samples = Vec::with_capacity(9);
+        for _ in 0..9 {
+            let t_w = Instant::now();
+            surface.render(&scene);
+            warm_samples.push(t_w.elapsed().as_micros());
+        }
+        warm_samples.sort_unstable();
+        let warm_us = warm_samples[warm_samples.len() / 2];
+        let warm_p95_us = warm_samples[(warm_samples.len() - 1).min(8)];
         let warm_hash = fnv1a_64(surface.rgba());
         assert_eq!(cold_hash, warm_hash, "non-deterministic repeat frame");
 
@@ -85,9 +91,16 @@ pub(crate) fn run_headless_bench() -> io::Result<()> {
         // `RedrawMode::Unchanged` repeat frame.
         let _ = surface.render_incremental(&scene, 1.0);
         let _ = surface.render_incremental(&scene, 1.0);
-        let t_inc_noop = Instant::now();
-        let stats_noop = surface.render_incremental(&scene, 1.0);
-        let inc_noop_us = t_inc_noop.elapsed().as_micros();
+        let mut inc_samples = Vec::with_capacity(9);
+        let mut stats_noop = surface.render_incremental(&scene, 1.0);
+        for _ in 0..9 {
+            let t_inc_noop = Instant::now();
+            stats_noop = surface.render_incremental(&scene, 1.0);
+            inc_samples.push(t_inc_noop.elapsed().as_micros());
+        }
+        inc_samples.sort_unstable();
+        let inc_noop_us = inc_samples[inc_samples.len() / 2];
+        let inc_noop_p95_us = inc_samples[(inc_samples.len() - 1).min(8)];
         assert_eq!(
             stats_noop.mode,
             lutara::RedrawMode::Unchanged,
@@ -95,14 +108,16 @@ pub(crate) fn run_headless_bench() -> io::Result<()> {
         );
 
         println!(
-            "pilot_view tab={} sem_nodes={} layout_us={} scene_us={} cold_us={} warm_us={} inc_noop_us={} mode={:?} hash=0x{:016x}",
+            "pilot_view tab={} sem_nodes={} layout_us={} scene_us={} cold_us={} warm_us={} warm_p95_us={} inc_noop_us={} inc_noop_p95_us={} mode={:?} hash=0x{:016x}",
             tab.key(),
             sem_nodes,
             layout_us,
             scene_us,
             cold_us,
             warm_us,
+            warm_p95_us,
             inc_noop_us,
+            inc_noop_p95_us,
             stats_noop.mode,
             warm_hash
         );

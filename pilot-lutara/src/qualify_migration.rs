@@ -184,15 +184,28 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
         trace.push("09 full waveform viewer with changed-range overlay".to_owned());
     }
 
-    // 10-11: Split 3D & Full 3D Surface
+    // 10-11: Split 3D & Full 3D Surface using real nonplanar 12x16 VE dome session
     {
+        let (ve_rom, ve_def) = crate::surface3d::nonplanar::nonplanar_rom_and_def();
         let mut a = base_app(true, 1280, 800);
+        a.open_new_document(crate::document::DocumentSession::from_loaded_bin(
+            "ve-nonplanar-synth.bin",
+            None,
+            kivi_core::memory_map::MemoryMap::new(ve_rom),
+            vec![ve_def],
+            None,
+            901,
+        ));
         a.right_dock = RightDock::None;
         a.set_mode(WorkspaceMode::Split3D);
         capture(dir, "10-split-3d-dark.ppm", &a, &mut text, 1.0)?;
         a.set_mode(WorkspaceMode::Full3D);
         capture(dir, "11-full-3d-surface-dark.ppm", &a, &mut text, 1.0)?;
-        trace.push("10/11 Split 3D and Full 3D Surface views".to_owned());
+        a.set_mode(WorkspaceMode::SplitWave);
+        capture(dir, "30-split-wave-dark.ppm", &a, &mut text, 1.0)?;
+        trace.push(
+            "10/11/30 Split 3D, Full 3D (nonplanar 12x16 VE dome), and Split Wave".to_owned(),
+        );
     }
 
     // 12: Memory Map (4 MiB dynamic bounded swatches)
@@ -293,9 +306,19 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
         trace.push("23 Preferences & Settings modal (light theme)".to_owned());
     }
 
-    // 24: Detached Pop-Out Window (Surface 3D)
+    // 24: Detached Pop-Out Window (Surface 3D with nonplanar 12x16 VE dome)
     {
-        let a = base_app(true, 1280, 800);
+        let (ve_rom, ve_def) = crate::surface3d::nonplanar::nonplanar_rom_and_def();
+        let mut a = base_app(true, 1280, 800);
+        a.open_new_document(crate::document::DocumentSession::from_loaded_bin(
+            "ve-nonplanar-synth.bin",
+            None,
+            kivi_core::memory_map::MemoryMap::new(ve_rom),
+            vec![ve_def],
+            None,
+            902,
+        ));
+        a.surface_3d.orbit(45.0, 12.0);
         capture_detached(
             dir,
             "24-detached-popout-3d-dark.ppm",
@@ -303,7 +326,7 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
             DetachedView::Surface3D,
             &mut text,
         )?;
-        trace.push("24 detached Surface 3D pop-out window".to_owned());
+        trace.push("24 detached Surface 3D pop-out window (nonplanar VE dome)".to_owned());
     }
 
     // 25-27: Phase 6B-6A Simulated Hardware States
@@ -351,7 +374,7 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
         );
     }
 
-    // 29: Unsaved Changes Guard Dialog
+    // 29: Unsaved Changes Guard Dialog + 31: Updater synthetic verify + 32: real interaction trace
     {
         let mut a = base_app(true, 1280, 800);
         let _ = a
@@ -365,12 +388,143 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
             &mut text,
             1.0,
         )?;
-        trace.push("29 unsaved changes safety confirmation dialog".to_owned());
+        trace.push(
+            "29 unsaved changes safety confirmation dialog (with Save As & Continue)".to_owned(),
+        );
+    }
+
+    {
+        let mut a = base_app(true, 1280, 800);
+        let raw = crate::updater_model::synthetic_up_to_date_manifest();
+        a.updater_outcome = Some(crate::updater_model::validate_local_manifest(
+            raw.as_bytes(),
+            crate::updater_model::CURRENT_APP_VERSION,
+        ));
+        a.active_modal = Some(ModalKind::Updater);
+        capture(
+            dir,
+            "31-updater-manifest-verified-dark.ppm",
+            &a,
+            &mut text,
+            1.0,
+        )?;
+        trace.push("31 updater modal after offline synthetic manifest verification".to_owned());
     }
 
     let mut f = fs::File::create(dir.join("interaction-trace.txt"))?;
-    for line in trace {
+    for line in &trace {
         writeln!(f, "{line}")?;
     }
+    drop(f);
+
+    // Emit real UI dispatch trace for review ZIP (`actual-interaction-trace.txt`).
+    let real_trace = run_actual_interaction_trace(&mut text);
+    let mut tf = fs::File::create(dir.join("actual-interaction-trace.txt"))?;
+    for line in real_trace {
+        writeln!(tf, "{line}")?;
+    }
     Ok(())
+}
+
+pub(crate) fn run_actual_interaction_trace(text: &mut TextEngine) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut app = base_app(true, 1280, 800);
+    let mut ui = Ui::default();
+    app.set_measured_view(&mut ui, text);
+
+    let click =
+        |app: &mut PilotApp, ui: &mut Ui, text: &mut TextEngine, scope: &str, key: &str| -> bool {
+            let Some(bounds) = ui
+                .semantics()
+                .find(|n| n.id.scope() == scope && n.id.key() == key)
+                .map(|n| n.bounds)
+            else {
+                return false;
+            };
+            let [l, t, r, b] = bounds.edges();
+            let (x, y) = ((l + r) / 2, (t + b) / 2);
+            let _ = app.handle_pointer(lutara::Input::PointerDown { x, y }, ui);
+            let _ = ui.dispatch(lutara::Input::PointerDown { x, y });
+            let _ = app.handle_pointer(lutara::Input::PointerUp { x, y }, ui);
+            if let Some(id) = ui.dispatch(lutara::Input::PointerUp { x, y }) {
+                let _ = app.activate(id, ui);
+            }
+            let _ = app.drain_widget_events(ui);
+            app.set_measured_view(ui, text);
+            true
+        };
+
+    out.push(format!(
+        "01 menu_open_file={}",
+        click(&mut app, &mut ui, text, "menu_triggers", "file")
+    ));
+    out.push(format!(
+        "02 menu_dismiss_scrim={}",
+        click(&mut app, &mut ui, text, "scrim", "scrim")
+    ));
+    out.push(format!(
+        "03 theme_toggle_light={} dark={}",
+        click(&mut app, &mut ui, text, "status_bar", "theme_btn"),
+        app.dark_mode
+    ));
+    out.push(format!(
+        "04 theme_toggle_dark={} dark={}",
+        click(&mut app, &mut ui, text, "status_bar", "theme_btn"),
+        app.dark_mode
+    ));
+    out.push(format!(
+        "05 matrix_compact={} compact={}",
+        click(&mut app, &mut ui, text, "matrix_tools", "compact_toggle"),
+        app.matrix_compact
+    ));
+    out.push(format!(
+        "06 matrix_fit={} fit={}",
+        click(&mut app, &mut ui, text, "matrix_tools", "fit_toggle"),
+        app.matrix_fit
+    ));
+    let before_bytes = app.session.changed_byte_count();
+    let _ = click(&mut app, &mut ui, text, "matrix_tools", "inc_cell");
+    out.push(format!(
+        "07 edit_inc_cell before_bytes={before_bytes} after_bytes={} dirty={}",
+        app.session.changed_byte_count(),
+        app.session.is_dirty()
+    ));
+    let _ = click(&mut app, &mut ui, text, "matrix_tools", "undo");
+    out.push(format!(
+        "08 edit_undo after_bytes={} dirty={}",
+        app.session.changed_byte_count(),
+        app.session.is_dirty()
+    ));
+    let _ = click(&mut app, &mut ui, text, "matrix_tools", "redo");
+    out.push(format!(
+        "09 edit_redo after_bytes={} dirty={}",
+        app.session.changed_byte_count(),
+        app.session.is_dirty()
+    ));
+    let _ = click(&mut app, &mut ui, text, "matrix_tools", "revert_map");
+    out.push(format!(
+        "10 revert_map after_bytes={} dirty={}",
+        app.session.changed_byte_count(),
+        app.session.is_dirty()
+    ));
+    app.active_modal = Some(ModalKind::Updater);
+    app.set_measured_view(&mut ui, text);
+    let verified = click(&mut app, &mut ui, text, "up_footer", "up_verify_local");
+    out.push(format!(
+        "11 updater_verify_local={verified} outcome={:?}",
+        app.updater_outcome
+            .as_ref()
+            .map(crate::updater_model::format_outcome)
+    ));
+    app.active_modal = Some(ModalKind::Telemetry);
+    app.set_measured_view(&mut ui, text);
+    let conn = click(&mut app, &mut ui, text, "tel_sim_btns", "sim_connect");
+    wait_sim_connect(&mut app);
+    app.set_measured_view(&mut ui, text);
+    let disc = click(&mut app, &mut ui, text, "tel_sim_btns", "sim_disconnect");
+    out.push(format!(
+        "12 telemetry_sim connect={conn} disconnect={disc} connected={}",
+        app.parity.hw_sim.state.is_connected()
+    ));
+    out
 }

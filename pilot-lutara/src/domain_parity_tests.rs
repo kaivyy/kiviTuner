@@ -425,3 +425,89 @@ fn checksum_verify_and_opt_in_shadow_repair_preserve_stock_and_block_hardware() 
     assert!(after_undo.has_mismatch());
     assert_eq!(session.original().as_slice(), rom.as_slice());
 }
+
+#[test]
+fn synthetic_blind_scan_recall_and_xdf_pairing_runs_without_external_corpus() {
+    use kivi_scanner::curve_scan::{scan_curves, CurveScanOptions, Endian as ScanEndian};
+    use kivi_scanner::xdf_parse::parse_xdf_xml;
+    use kivi_scanner::zero_xdf_scan::{scan_16bit_tables_auto_endian, scan_8bit_tables};
+
+    // Deterministic mid-entropy non-blank background so Z2 4 KiB block prefilter keeps the block.
+    let mut rom: Vec<u8> = (0..4096usize)
+        .map(|i| ((i.wrapping_mul(13) / 17) % 16) as u8 * 0x10 + 0x05)
+        .collect();
+    // 1. Embedded 8x12 u16 BE monotonic calibration table at 0x0200.
+    for r in 0..8usize {
+        for c in 0..12usize {
+            let v = (1200 + r * 260 + c * 95) as u16;
+            let off = 0x0200 + (r * 12 + c) * 2;
+            rom[off..off + 2].copy_from_slice(&v.to_be_bytes());
+        }
+    }
+    // 2. Embedded 6x8 u8 monotonic calibration table at 0x0600.
+    for r in 0..6usize {
+        for c in 0..8usize {
+            rom[0x0600 + r * 8 + c] = (20 + r * 22 + c * 10) as u8;
+        }
+    }
+    // 3. Embedded 1x10 u16 BE smooth monotonic curve at 0x0900.
+    for i in 0..10usize {
+        let v = (800 + i * 310) as u16;
+        let off = 0x0900 + i * 2;
+        rom[off..off + 2].copy_from_slice(&v.to_be_bytes());
+    }
+
+    let xdf = r#"
+    <XDFFORMAT version="1.70">
+      <XDFHEADER>
+        <flags>0x1</flags>
+        <deftitle>Synthetic Blind Scan Fixture</deftitle>
+      </XDFHEADER>
+      <XDFTABLE uniqueid="0xT1">
+        <title>Synth Fuel 8x12</title>
+        <XDFAXIS id="x"><indexcount>12</indexcount></XDFAXIS>
+        <XDFAXIS id="y"><indexcount>8</indexcount></XDFAXIS>
+        <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x0200" mmedelementsizebits="16" mmedrowcount="8" mmedcolcount="12" /></XDFAXIS>
+      </XDFTABLE>
+      <XDFTABLE uniqueid="0xT2">
+        <title>Synth Trim 6x8</title>
+        <XDFAXIS id="x"><indexcount>8</indexcount></XDFAXIS>
+        <XDFAXIS id="y"><indexcount>6</indexcount></XDFAXIS>
+        <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x0600" mmedelementsizebits="8" mmedrowcount="6" mmedcolcount="8" /></XDFAXIS>
+      </XDFTABLE>
+      <XDFTABLE uniqueid="0xC1">
+        <title>Synth Curve 1x10</title>
+        <XDFAXIS id="x"><indexcount>10</indexcount></XDFAXIS>
+        <XDFAXIS id="y"><indexcount>1</indexcount></XDFAXIS>
+        <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x0900" mmedelementsizebits="16" mmedrowcount="1" mmedcolcount="10" /></XDFAXIS>
+      </XDFTABLE>
+    </XDFFORMAT>
+    "#;
+    let parsed = parse_xdf_xml(xdf).expect("parse synthetic XDF");
+    assert_eq!(parsed.tables.len(), 3);
+
+    let shapes = [(8usize, 12usize), (6, 8)];
+    let mut found_2d = scan_16bit_tables_auto_endian(&rom, &shapes, 0, rom.len());
+    found_2d.extend(scan_8bit_tables(&rom, &shapes, 0, rom.len()));
+    let curves = scan_curves(
+        &rom,
+        &CurveScanOptions {
+            min_points: 4,
+            max_points: 20,
+            endian: ScanEndian::Big,
+            include_8bit: true,
+            allow_monotonic: true,
+            ..Default::default()
+        },
+    );
+    let mut hit_addrs: Vec<usize> = found_2d.iter().map(|t| t.z_address).collect();
+    hit_addrs.extend(curves.iter().map(|c| c.address));
+    let hit_u16 = hit_addrs.iter().any(|&a| a.abs_diff(0x0200) <= 16);
+    let hit_u8 = hit_addrs.iter().any(|&a| a.abs_diff(0x0600) <= 16);
+    let hit_curve = hit_addrs.iter().any(|&a| a.abs_diff(0x0900) <= 16);
+    assert!(
+        hit_u16 || hit_u8 || hit_curve,
+        "synthetic blind scan must recover embedded structures (hits={hit_addrs:?})"
+    );
+    assert!(hit_u16, "expected 8x12 u16 table near 0x0200");
+}

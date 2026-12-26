@@ -9,6 +9,7 @@ use crate::icons;
 use crate::theme::{badge_chip, sans, sans_bold, KiviTokens};
 
 mod math;
+pub mod nonplanar;
 mod render;
 
 pub use math::{

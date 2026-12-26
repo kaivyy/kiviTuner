@@ -90,17 +90,23 @@ pub fn telemetry_modal(
                 .card(badge_chip(
                     "tel_mode_pill",
                     if f.low_volt || f.overheat {
-                        "PLAYBACK · ALERT"
+                        "FAULT REPLAY"
+                    } else if app.parity.hw_sim.state.is_connected() {
+                        "SIM BUS · 20Hz"
                     } else {
-                        "PLAYBACK · 20Hz"
+                        "REPLAY · 20Hz"
                     },
                     if f.low_volt || f.overheat {
                         k.danger_tint
+                    } else if app.parity.hw_sim.state.is_connected() {
+                        k.accent_tint
                     } else {
                         k.ok_tint
                     },
                     if f.low_volt || f.overheat {
                         k.danger
+                    } else if app.parity.hw_sim.state.is_connected() {
+                        k.accent
                     } else {
                         k.ok
                     },
@@ -110,9 +116,9 @@ pub fn telemetry_modal(
                     Label::themed(
                         "tel_driver",
                         if app.parity.hw_sim.state.is_connected() {
-                            "SIMULATED BUS (NO PHYSICAL ECU)"
+                            "Simulated Bus (No Physical ECU)"
                         } else {
-                            "Offline Replay Buffer (No Serial I/O)"
+                            "Offline Replay (No Serial I/O)"
                         },
                     )
                     .text_style(sans(10, k.muted)),
@@ -126,9 +132,13 @@ pub fn telemetry_modal(
                 .spacing(0, 4)
                 .button(segmented_btn(
                     "sim_connect",
-                    "Connect Sim",
+                    if app.parity.hw_sim.state.is_connected() {
+                        "Connected"
+                    } else {
+                        "Connect Sim"
+                    },
                     app.parity.hw_sim.state.is_connected(),
-                    false,
+                    app.parity.hw_sim.state.is_connected(),
                     k,
                 ))
                 .width(Width::Content)
@@ -142,7 +152,7 @@ pub fn telemetry_modal(
                 .width(Width::Content)
                 .button(segmented_btn(
                     "sim_disconnect",
-                    "Disc",
+                    "Disconnect",
                     false,
                     !app.parity.hw_sim.state.is_connected(),
                     k,

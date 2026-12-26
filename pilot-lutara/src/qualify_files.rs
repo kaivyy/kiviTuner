@@ -20,7 +20,7 @@ use crate::file_workflow::{
 use crate::qualify::{capture, read_proc_kib};
 use crate::search_index::DefinitionIndex;
 use crate::views::render_scene;
-use crate::xdf_import::parse_xdf_bytes_validated;
+use crate::xdf_import::{parse_xdf_bytes_validated, parse_xdf_bytes_validated_for_map};
 
 /// Prints broken-down cross-view sync timings plus 64 KiB / 1 MiB / 4 MiB / 16 MiB
 /// large-dataset loading, XDF parsing, search, edit, undo, and Save As metrics.
@@ -86,6 +86,7 @@ pub(crate) fn run_file_and_scale_bench(
         let (rom_vec, xdf_xml) = build_synthetic_xdf_with_categories(rom_bytes, map_count);
         let bin_path = tmp_dir.join(format!("synth-{label}.bin"));
         fs::write(&bin_path, &rom_vec)?;
+        drop(rom_vec);
 
         let t_load = Instant::now();
         let (loaded_rom, canon) = load_bin_from_path(
@@ -98,9 +99,10 @@ pub(crate) fn run_file_and_scale_bench(
         let bin_load_us = t_load.elapsed().as_micros();
 
         let t_xdf = Instant::now();
-        let (defs, report) =
-            parse_xdf_bytes_validated(xdf_xml.as_bytes(), &rom_vec).map_err(io::Error::other)?;
+        let (defs, report) = parse_xdf_bytes_validated_for_map(xdf_xml.as_bytes(), &loaded_rom)
+            .map_err(io::Error::other)?;
         let xdf_parse_us = t_xdf.elapsed().as_micros();
+        let flat_cache_b = loaded_rom.flat_cache_bytes();
 
         let t_idx = Instant::now();
         let mut idx = DefinitionIndex::build(&defs, 1);
@@ -145,12 +147,11 @@ pub(crate) fn run_file_and_scale_bench(
 
         let rss_kib = read_proc_kib("/proc/self/status", "VmRSS").unwrap_or(0);
         println!(
-            "pilot_scale_bench size={label} maps={map_count} bin_load_us={bin_load_us} xdf_parse_us={xdf_parse_us} idx_build_us={idx_build_us} query_us={query_us} hits={hits} edit_us={edit_us} undo_us={undo_us} redo_us={redo_us} deferred_hash_us={deferred_hash_us} cow_bytes={cow_bytes} save_as_us={save_as_us} saved_b={saved_b} rss_kib={rss_kib}"
+            "pilot_scale_bench size={label} maps={map_count} bin_load_us={bin_load_us} xdf_parse_us={xdf_parse_us} idx_build_us={idx_build_us} query_us={query_us} hits={hits} edit_us={edit_us} undo_us={undo_us} redo_us={redo_us} deferred_hash_us={deferred_hash_us} cow_bytes={cow_bytes} flat_cache_b={flat_cache_b} save_as_us={save_as_us} saved_b={saved_b} rss_kib={rss_kib}"
         );
         let _ = fs::remove_file(&bin_path);
         let _ = fs::remove_file(&out_path);
         drop(sess);
-        drop(rom_vec);
     }
 
     // 3. Continuous List Map Explorer benchmark (2k, 5k, 10k maps)

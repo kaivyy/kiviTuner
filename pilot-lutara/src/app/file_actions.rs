@@ -638,6 +638,13 @@ impl PilotApp {
                     written.div_ceil(1024),
                     dest.display()
                 )));
+                if let Some(action) = self.pending_after_save.take() {
+                    let is_close = matches!(action, PendingDocumentAction::CloseMainWindow);
+                    self.execute_document_transition(action);
+                    if is_close {
+                        self.pending_window_action = Some(lutara::WindowAction::Close);
+                    }
+                }
             }
             Err(err) => {
                 self.file_feedback = Some(EditFeedback::err(err.to_string()));

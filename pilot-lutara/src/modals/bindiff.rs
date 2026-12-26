@@ -262,11 +262,23 @@ pub(super) fn bin_diff(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                             .spacing(0, 8)
                             .label(Label::themed("vl", "VBF").text_style(sans_bold(10, k.muted)))
                             .width(Width::Fixed(96))
-                            .button(tint_btn("vbf_open", "Open .vbf...", false, true, k))
+                            .button(tint_btn("vbf_open", "Open .vbf (Locked)", false, true, k))
                             .width(Width::Content)
-                            .button(tint_btn("vbf_exp", "Export ROM as VBF", false, true, k))
+                            .button(tint_btn(
+                                "vbf_exp",
+                                "VBF Export (Read-Only)",
+                                false,
+                                true,
+                                k,
+                            ))
                             .width(Width::Content)
-                            .button(tint_btn("cmp_up", "Upload Compare ROM...", false, true, k))
+                            .button(tint_btn(
+                                "cmp_up",
+                                "Compare ROM (Locked)",
+                                false,
+                                true,
+                                k,
+                            ))
                             .width(Width::Content),
                     )
                     .row(

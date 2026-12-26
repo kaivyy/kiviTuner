@@ -8,11 +8,15 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
+use kivi_core::memory_map::MemoryMap;
 use kivi_defs::definition::{
     resolve_address, validate_map_structure, DeclaredAddress, StructureStatus,
 };
+use kivi_defs::expr::evaluate_scaling;
 use kivi_defs::kivi_json::maps_from_json;
-use kivi_defs::model::{MapDef, MapKind};
+use kivi_defs::model::{
+    checked_axis_element_byte_offset, AxisDef, AxisProvenance, MapDef, MapKind,
+};
 use kivi_defs::xdf::{
     definitions_to_workspace_maps, hydrate_maps_axes_from_rom, parse_xdf_full_with_warnings,
 };
@@ -152,6 +156,104 @@ pub fn parse_xdf_bytes_validated(
     }
     let validated = validate_and_dedup_maps(maps, rom_bytes.len(), &mut report);
     Ok((validated, report))
+}
+
+/// Parses and validates `.xdf` bytes directly against a paged [`MemoryMap`] without
+/// calling `rom.as_slice()`, guaranteeing `rom.flat_cache_bytes() == 0` on large ROMs.
+pub fn parse_xdf_bytes_validated_for_map(
+    bytes: &[u8],
+    rom: &MemoryMap,
+) -> Result<(Vec<MapDef>, XdfValidationReport), String> {
+    if bytes.is_empty() {
+        return Err("XDF input is empty (0 bytes)".to_owned());
+    }
+    if bytes.len() > MAX_DEF_FILE_BYTES {
+        return Err(format!(
+            "XDF input exceeds {} MiB limit",
+            MAX_DEF_FILE_BYTES / (1024 * 1024)
+        ));
+    }
+    if !bytes.starts_with(&[0x05, 0x22, 0x97]) {
+        check_xml_nesting_depth(bytes, MAX_XML_NESTING_DEPTH)?;
+    }
+    let outcome =
+        parse_xdf_full_with_warnings(bytes, None).map_err(|e| format!("XDF error: {e}"))?;
+    let mut maps = definitions_to_workspace_maps(&outcome.definitions);
+    if !rom.is_empty() {
+        for m in &mut maps {
+            if let Some(ref mut x) = m.x_axis {
+                hydrate_axis_from_map(x, rom);
+            }
+            if let Some(ref mut y) = m.y_axis {
+                hydrate_axis_from_map(y, rom);
+            }
+        }
+    }
+    let mut report = XdfValidationReport::default();
+    for w in outcome.warnings {
+        report.warning_count += 1;
+        report.push_diag(w);
+    }
+    let validated = validate_and_dedup_maps(maps, rom.len(), &mut report);
+    Ok((validated, report))
+}
+
+fn hydrate_axis_from_map(axis: &mut AxisDef, rom: &MemoryMap) {
+    let raw_prov = axis.provenance;
+    let prov = axis.effective_provenance();
+    axis.provenance = prov;
+    if axis.address == 0 {
+        if raw_prov == AxisProvenance::RomBacked && prov == AxisProvenance::Fixed {
+            return;
+        }
+        if raw_prov == AxisProvenance::RomBacked {
+            axis.values.clear();
+            axis.raw_values.clear();
+            axis.provenance = AxisProvenance::Missing;
+        }
+        return;
+    }
+    if axis.length == 0 || axis.length > 512 {
+        return;
+    }
+    let mut raw_vals = Vec::with_capacity(axis.length);
+    for idx in 0..axis.length {
+        let Ok(off) = checked_axis_element_byte_offset(axis, idx, rom.len()) else {
+            axis.values.clear();
+            axis.raw_values.clear();
+            return;
+        };
+        let Ok(v) = rom.read_value(off, axis.dtype, axis.endian) else {
+            axis.values.clear();
+            axis.raw_values.clear();
+            return;
+        };
+        if !v.is_finite() {
+            axis.values.clear();
+            axis.raw_values.clear();
+            return;
+        }
+        raw_vals.push(v);
+    }
+    let mut scaled_vals = Vec::with_capacity(axis.length);
+    for &raw in &raw_vals {
+        let Ok(s) = evaluate_scaling(&axis.scaling.equation, raw) else {
+            axis.values.clear();
+            axis.raw_values = raw_vals;
+            return;
+        };
+        if !s.is_finite() {
+            axis.values.clear();
+            axis.raw_values = raw_vals;
+            return;
+        }
+        scaled_vals.push(s);
+    }
+    let dec = usize::from(axis.scaling.decimals.min(6));
+    axis.labels = scaled_vals.iter().map(|v| format!("{v:.dec$}")).collect();
+    axis.labels_from_rom = true;
+    axis.raw_values = raw_vals;
+    axis.values = scaled_vals;
 }
 
 /// Loads and validates a kivi-JSON map definition file against `rom_bytes`.

@@ -201,7 +201,7 @@ pub(super) fn autotune_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens)
                     .label(
                         Label::themed(
                             "at_pt",
-                            "Auto-Tune Apply Hard-Blocked (Read-Only Pilot · Phase 1D.3 Safety Policy)",
+                            "Auto-Tune Apply Hard-Blocked (Offline Safety Policy)",
                         )
                         .text_style(sans_bold(11, k.warn)),
                     )
@@ -210,7 +210,7 @@ pub(super) fn autotune_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens)
             .label(
                 Label::themed(
                     "at_pd",
-                    "Grade: Preview  |  Edit: Blocked in 6B-0C  |  Hardware Flash: Locked (no live ECU/serial I/O).",
+                    "Grade: Preview  |  ECU Apply: Blocked offline  |  Hardware Flash: Locked (no live ECU/serial I/O).",
                 )
                 .text_style(sans(10, k.secondary)),
             ),

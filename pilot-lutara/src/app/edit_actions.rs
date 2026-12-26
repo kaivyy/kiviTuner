@@ -42,7 +42,28 @@ impl PilotApp {
             rev,
         ));
         self.synced_revision = rev;
+        if self.session.checksums_dirty() && self.session.is_dirty() {
+            self.hash_worker
+                .submit(self.session.doc_id, rev, self.session.shadow());
+        } else {
+            self.hash_worker.cancel();
+        }
         self.refresh_edit_inputs();
+    }
+
+    /// Polls the single-thread deferred checksum worker only when a job is active.
+    pub fn poll_hash_worker(&mut self) -> bool {
+        if !self.hash_worker.is_busy() {
+            return false;
+        }
+        if let Some(res) = self
+            .hash_worker
+            .poll_current(self.session.doc_id, self.session.revision())
+        {
+            self.session.apply_verified_hashes(res.crc32, res.sha256);
+            return true;
+        }
+        false
     }
 
     /// Synchronizes toolbar editor inputs with the currently focused cell/offset/scalar.
@@ -226,6 +247,10 @@ impl PilotApp {
                     changed |= self.waveform.change(cmd, self.session.shadow().len());
                 }
             }
+        }
+
+        if let Some(win_act) = self.pending_window_action.take() {
+            ui.request_window_action(win_act);
         }
 
         changed
@@ -585,8 +610,26 @@ impl PilotApp {
             }
             ("unsaved_actions", "stay_editing") => {
                 self.pending_discard = None;
+                self.pending_after_save = None;
                 self.active_modal = None;
                 self.modal_maximized = false;
+                true
+            }
+            ("unsaved_actions", "save_as_continue") => {
+                self.pending_after_save = self.pending_discard.take();
+                self.file_feedback = None;
+                self.active_modal = Some(ModalKind::ExportChecksum);
+                true
+            }
+            ("up_footer", "up_verify_local") => {
+                let raw = crate::updater_model::synthetic_up_to_date_manifest();
+                let outcome = crate::updater_model::validate_local_manifest(
+                    raw.as_bytes(),
+                    crate::updater_model::CURRENT_APP_VERSION,
+                );
+                let msg = crate::updater_model::format_outcome(&outcome);
+                self.updater_outcome = Some(outcome);
+                self.push_toast(super::ToastSeverity::Success, msg);
                 true
             }
             (_, "flash_write" | "flash_erase" | "autotune_apply" | "ecu_write") => {

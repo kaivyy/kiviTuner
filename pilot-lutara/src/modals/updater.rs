@@ -8,7 +8,7 @@ use crate::app::PilotApp;
 use crate::icons;
 use crate::theme::{badge_chip, bordered_card, modal_surface, mono, sans, sans_bold, KiviTokens};
 
-pub(super) fn updater_modal(_app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
+pub(super) fn updater_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let lead = Row::new("up_lead")
         .align(Align::Center)
         .spacing(0, 8)
@@ -59,25 +59,37 @@ pub(super) fn updater_modal(_app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens)
         6,
     );
 
+    let (status_txt, status_bg, status_fg) = match &app.updater_outcome {
+        Some(outcome) => {
+            let msg = crate::updater_model::format_outcome(outcome);
+            match outcome {
+                crate::updater_model::UpdateCheckOutcome::UpToDate { .. } => (msg, k.ok_tint, k.ok),
+                crate::updater_model::UpdateCheckOutcome::UpdateAvailable { .. } => {
+                    (msg, k.accent_tint, k.accent)
+                }
+                _ => (msg, k.danger_tint, k.danger),
+            }
+        }
+        None => (
+            "Offline manifest verifier ready (v0.1.16). Live GitHub update checks are disabled."
+                .to_owned(),
+            k.ok_tint,
+            k.ok,
+        ),
+    };
     let status_banner = bordered_card(
         "Status",
         Column::nested("up_st").row(
             Row::new("up_st_r")
                 .align(Align::Center)
                 .spacing(0, 8)
-                .icon(Icon::from_source("us_i", "", icons::shield_check(14)).color(k.ok))
+                .icon(Icon::from_source("us_i", "", icons::shield_check(14)).color(status_fg))
                 .width(Width::Fixed(16))
-                .label(
-                    Label::themed(
-                        "us_t",
-                        "Offline read-only pilot (v0.1.16 verified locally). Live GitHub update checks are disabled.",
-                    )
-                    .text_style(sans(11, k.ok)),
-                )
+                .label(Label::themed("us_t", status_txt).text_style(sans(11, status_fg)))
                 .width(Width::flex(1)),
         ),
-        k.ok_tint,
-        k.ok.opacity(95),
+        status_bg,
+        status_fg.opacity(95),
         8,
         6,
     );
@@ -145,31 +157,53 @@ pub(super) fn updater_modal(_app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens)
         6,
     );
 
-    let footer = Row::new("up_footer")
+    let footer = Row::new("up_footer_row")
         .align(Align::Center)
         .justify(Justify::Between)
         .spacing(12, 8)
         .label(
-            Label::themed("up_gh", "GitHub Releases (offline in pilot)")
+            Label::themed("up_gh", "GitHub Releases (live network disabled)")
                 .text_style(sans(10, k.muted)),
         )
         .width(Width::Content)
-        .button(
-            Button::themed("up_check", "Check Again")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Compact)
-                .text_style(sans(11, k.muted))
-                .style(ButtonStyle {
-                    fill: Some(k.elevated),
-                    disabled_fill: Some(k.bg),
-                    disabled_foreground: Some(k.muted),
-                    border: Some(k.border),
-                    border_width: Some(1),
-                    radius: Some(5),
-                    padding: Some((10, 5)),
-                    ..ButtonStyle::default()
-                })
-                .disabled(true),
+        .row(
+            Row::new("up_footer")
+                .align(Align::Center)
+                .spacing(0, 6)
+                .button(
+                    Button::themed("up_verify_local", "Verify Local Manifest")
+                        .variant(ButtonVariant::Secondary)
+                        .size(ButtonSize::Compact)
+                        .text_style(sans_bold(11, k.accent))
+                        .style(ButtonStyle {
+                            fill: Some(k.accent_tint),
+                            hover_fill: Some(k.accent_border),
+                            border: Some(k.accent_border),
+                            border_width: Some(1),
+                            radius: Some(5),
+                            padding: Some((10, 5)),
+                            ..ButtonStyle::default()
+                        }),
+                )
+                .width(Width::Content)
+                .button(
+                    Button::themed("up_check", "Check Online (Disabled)")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Compact)
+                        .text_style(sans(11, k.muted))
+                        .style(ButtonStyle {
+                            fill: Some(k.elevated),
+                            disabled_fill: Some(k.bg),
+                            disabled_foreground: Some(k.muted),
+                            border: Some(k.border),
+                            border_width: Some(1),
+                            radius: Some(5),
+                            padding: Some((10, 5)),
+                            ..ButtonStyle::default()
+                        })
+                        .disabled(true),
+                )
+                .width(Width::Content),
         )
         .width(Width::Content);
 
