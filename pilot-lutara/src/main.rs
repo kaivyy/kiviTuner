@@ -9,6 +9,7 @@ use lutara::TextEngine;
 mod app;
 mod checksum_engine;
 mod document;
+mod document_ops;
 mod document_parse;
 mod document_undo;
 mod domain_diff;

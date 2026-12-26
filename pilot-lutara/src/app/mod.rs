@@ -20,6 +20,7 @@ mod domain_actions;
 mod edit_actions;
 mod file_actions;
 mod menu_commands;
+mod modal_actions;
 mod parity_actions;
 mod pointer;
 mod state;
@@ -448,22 +449,8 @@ impl PilotApp {
         cat_ok && dim_ok && q_ok
     }
 
-    pub fn unique_categories(&self) -> Vec<(usize, String, usize)> {
-        let mut out: Vec<(usize, String, usize)> = Vec::new();
-        for (idx, def) in self.session.defs.iter().enumerate() {
-            let label = if def.category.trim().is_empty() {
-                "Uncategorized".to_owned()
-            } else {
-                def.category.clone()
-            };
-            if let Some(entry) = out.iter_mut().find(|e| e.1 == label) {
-                entry.2 += 1;
-            } else {
-                out.push((idx, label, 1));
-            }
-        }
-        out.sort_by(|a, b| a.1.cmp(&b.1));
-        out
+    pub fn unique_categories(&self) -> &[(usize, String, usize)] {
+        self.session.def_index.categories()
     }
 
     pub fn open_view(&mut self, view: PilotTab) {
