@@ -44,3 +44,9 @@ cargo +stable build --locked --offline -p kivi-scanner --features local-research
 
 - Tier 1 (`fix/kivi-scanner-portable-tests` @ `50b264e`): untouched, **`202` suites, `1,395` passed, `0` failed, `9` ignored** (local-corpus tests).
 - `pilot-lutara` (`087b368`): **`77/77` passed, `0` failed, `0` ignored** (adds `closing_last_large_document_releases_memory_map_and_sources` and `coalesced_multidoc_dirty_edits_both_complete_hash_verification`).
+
+## Final Native Test Counts & Portable Test Kit (`e94242e`)
+
+- `pilot-lutara` default profile: **`82/82` passed, `0` failed, `0` ignored** (adds `shortcuts_modal_guard_empty_inspector_and_cached_bindiff`, `hw_sim_dry_run_rejects_dirty_boot_block_overlap`, `workflow_matrix_two_step_dry_run_and_journal_lifecycle`, `manifest_validator_verifies_ed25519_minisig_and_fails_closed`, `os_config_paths_and_readonly_legacy_import_work`).
+- `pilot-lutara` `--features hardware-sim-backend`: **`86/86` passed, `0` failed, `0` ignored** (adds 4 `hw_backend::tests` covering `kivi-flashing` matrix, unconditional physical/write block, safety gate + journal + flight recorder, and `MockDevice`/`MockKernelSession` virtual cycle + cleanup).
+- Portable synthetic owner test kit (`kiviTuner-Native-Final-Migration-Test-Kit.zip`): `11` deterministic synthetic fixtures under `fixtures/`, zero customer ROMs or secret signing keys.

@@ -52,3 +52,9 @@ The background `std::thread` simulator worker is **lazy-spawned ONLY when the us
 
 - `modals/telemetry_canvas.rs` caches `build_trend_history` via `OnceLock`, eliminating redundant per-frame allocations while preserving `0`-pixel visual parity.
 - Separated `n=50` 3-run medians: `telemetry_sim_poll_only` = `0 us` (P50/P95/P99/max); `telemetry_sim_render_20hz` = P50 `18,229 us` / P95 `18,782 us` / P99 `18,835 us` (**`37.6%`** of the `20 Hz` / `50 ms` replay frame budget, still above a hypothetical 60 Hz `16.67 ms` software render budget).
+
+## Final Native Update (`383fa73`, `495d415`)
+
+- `hw_sim.rs`: fixed `UnsafeBootBlock { index: i }` overlap check (`u64` bounds vs dirty sector ranges), neutralized hardcoded date in `to_asc` to `1970-01-01 00:00:00`, switched `to_jsonl` to `serde_json::to_string` escaping, and added `recent_lines(limit)`.
+- `modals/telemetry.rs`: overlays live `hw_sim` tick (`ParityState::last_sim_tick`) when connected and wires bounded 512-frame offline datalogger `Record (F9)` / `Stop Log` / `Export CSV` (`write_bytes_atomic`).
+- Optional `kivi-flashing` backend integration and Phase 6B-6C simulated workflow UI live in `hw_backend.rs` and `hw_workflow.rs` (see [HARDWARE_BACKEND_ARCHITECTURE.md](HARDWARE_BACKEND_ARCHITECTURE.md)).

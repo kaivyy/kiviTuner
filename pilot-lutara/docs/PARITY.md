@@ -51,6 +51,16 @@ Note on Lutara framework feedback items (now PUBLISHED in `crates.io` `lutara = 
 - `FB-2` (`Ui::window_position`, `MonitorWorkArea`, overflow-safe `sanitize_window_position`, `WindowPlacement::sanitize_for_monitors`, `run_cpu/gpu_windows_with_placement`): `ADOPTED` (`workspace_persist.rs`, `app/mod.rs`, `app/file_actions.rs`, `windows.rs`; physical multi-monitor placement open; Wayland intentionally ignores absolute coordinates).
 - `FB-3` (`ShortcutChord` `3 B`, `ShortcutMap`, focus/IME/modal priority, window isolation, `map_shortcut_chord`, exact-once `Key::Undo`/`Key::Redo`, zero `Input::Paste` duplication): `ADOPTED` (`windows.rs`, `app/parity_actions.rs`, `app/edit_actions.rs`; physical macOS/Windows key delivery open).
 
+## Three-Layer Final Migration Qualification Summary (`383fa73`..`e94242e`)
+
+Distinguishes implementation completeness from offline/simulated qualification and physical hardware/production readiness:
+
+| Group | Categories | Layer 1: Implementation Parity | Layer 2: Offline / Simulated Qualification | Layer 3: Physical Hardware / Production Qualification |
+| --- | --- | --- | --- | --- |
+| Core Workspace, Editing, Visualization & Tools | `PAR-01`..`PAR-21`, `PAR-24`..`PAR-28` (`26` categories) | `COMPLETE` | `VERIFIED` (`82/82` default, `86/86` `hardware-sim-backend`, Xvfb lifecycle `rc=0`) | `NOT RUN` (physical Wayland/DRI3/touch/IME/multi-monitor/Windows/macOS desktop & owner sign-off pending) |
+| Hardware Verification Matrix, Sim Connections & Sim Flash Workflow | `PAR-22`, `PAR-23`, `PAR-29`, `PAR-30`, `PAR-31` (`5` categories) | `COMPLETE` (sim + optional `kivi-flashing` `hw_backend.rs` + `hw_workflow.rs`) | `VERIFIED` (`hw_sim_tests`, `hw_backend::tests`, `MockDevice`/`MockKernelSession`, fault injection, journal, redacted `.ASC`/`.JSONL` + CSV datalogger) | `BLOCKED` (all `kivi-flashing` targets `ExperimentalUntested`, write-locked; physical ECU/J2534/flashing/`0x27`/`0x2F` disabled) |
+| Updater & Distribution | `PAR-32` (`1` category) | `COMPLETE` (real Ed25519 Minisign via `minisign-verify 0.3.0`, OS config paths) | `VERIFIED` (synthetic `TEST-ONLY` keypair; fail-closed negative tests) | `DEFERRED` (production signing key, CDN, signed OS installers, Windows `mingw-w64`/MSVC build, macOS `dispatch 0.2.0` fix) |
+
 ---
 
 ## Historical Phase Summaries (Preserved)

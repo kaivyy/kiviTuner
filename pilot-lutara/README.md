@@ -6,7 +6,18 @@ Isolated downstream UI integration pilot on branch `migration/lutara` using the 
 - **Direct Rust domain integration:** Links `kivi-core`, `kivi-defs`, `kivi-checksum`, `kivi-telemetry`, `kivi-project`, `kivi-diff`, `kivi-scanner`, `kivi-formats`, and `kivi-physics` directly without JSON/Tauri IPC.
 - **Safety boundary:** Offline synthetic/file shadow RAM editing only (`ECU Disconnected`, original ROM strictly immutable, opt-in shadow-only checksum repair, zero J2534/serial/flashing/ECU hardware I/O; runtime actions actively rejected via `EditError::HardwareWriteForbidden`).
 
-See [MIGRATION.md](docs/MIGRATION.md), [DOMAIN_PARITY_6B5.md](docs/DOMAIN_PARITY_6B5.md), [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md), [FILE_WORKFLOW_ARCHITECTURE.md](docs/FILE_WORKFLOW_ARCHITECTURE.md), [WORKSPACE_ARCHITECTURE.md](docs/WORKSPACE_ARCHITECTURE.md), and [QUALIFICATION_6B4.md](docs/QUALIFICATION_6B4.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
+See [MIGRATION.md](docs/MIGRATION.md), [DOMAIN_PARITY_6B5.md](docs/DOMAIN_PARITY_6B5.md), [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md), [FILE_WORKFLOW_ARCHITECTURE.md](docs/FILE_WORKFLOW_ARCHITECTURE.md), [WORKSPACE_ARCHITECTURE.md](docs/WORKSPACE_ARCHITECTURE.md), [HARDWARE_BACKEND_ARCHITECTURE.md](docs/HARDWARE_BACKEND_ARCHITECTURE.md), [PLATFORM_BUILD_GUIDE.md](docs/PLATFORM_BUILD_GUIDE.md), and [QUALIFICATION_6B4.md](docs/QUALIFICATION_6B4.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
+
+## Final Native Migration Audit, Hardware Backend & Test Kit (`383fa73`..`e94242e`)
+
+Closes `dev.8` shortcut routing, caching, live view wiring, dead code, feature-gated `kivi-flashing` backend integration, Phase 6B-6C simulated workflow UI, real Ed25519 Minisign updater verification (`minisign-verify = "0.3.0"` with `TEST-ONLY SYNTHETIC` key), and cross-platform config persistence (`src/workspace_persist.rs`), keeping `lutara = "=0.1.0-dev.8"` strictly on `crates.io` (`default-features = false` excludes `kivi-flashing`, `serialport`, `winreg`, `libloading 0.9`, `tokio`, `reqwest`):
+
+- **Verification:** `82/82` default pilot tests, `86/86` `--features hardware-sim-backend` tests, `0` Clippy warnings (`-D warnings`), all `.rs` files `< 1,000` LOC (max `978` in `src/hw_sim.rs`), `0` unsafe in `pilot-lutara`.
+- **Platform builds:**
+  - **Linux x64:** path-remapped stripped binary **`15,218,296 B`** (`SHA-256 b177034fc2ae5ffee53d0823044ee3f20132fc47587d5aaa764583ba8391af90`, `5` `ldd` libs, `0` private paths, `gitleaks` clean, `hardware-sim-backend` delta `+43,352 B`), `3/3` `--headless-bench`, live Xvfb `WM_DELETE_WINDOW`/`Escape`/`5x windowclose`/`8s windowclose` all exit `0`. Packaged as `kiviTuner-native-linux-x64.zip` (`6,018,331 B`) inside `kiviTuner-Native-Final-Migration-Test-Kit.zip` (`6,110,072 B`, `19` entries, `SHA-256 4cc2b7dacff075ca48b178a9d03a4d424a297653c0369ef6d903e5aaba961b7a`).
+  - **Windows x64:** `cargo +stable check --locked --offline --target x86_64-pc-windows-gnu` **PASS** (`54.19s`, `0` errors); release link blocked on host lacking `x86_64-w64-mingw32-dlltool`. No Windows ZIP fabricated.
+  - **macOS:** Blocked upstream (`dispatch 0.2.0` license notice; `lutara-platform 0.1.0-dev.8` `compile_error!`). No macOS ZIP fabricated.
+- **Safety boundary:** Physical ECU communication, flashing, `0x27` security access, `0x2F` actuator control, and live updater downloads remain unconditionally blocked.
 
 ## Published `crates.io` Promotion (`=0.1.0-dev.8`, `FB-1`/`FB-2`/`FB-3` Adopted)
 

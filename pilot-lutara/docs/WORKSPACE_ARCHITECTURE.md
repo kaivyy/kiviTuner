@@ -74,3 +74,10 @@ All functionality consumes the published **`crates.io` `lutara = "=0.1.0-dev.6"`
 - `src/windows.rs` adopts `run_cpu_windows_with_placement` + `ui.window_position()` (`FB-2`) and `build_app_shortcuts()` (`FB-3`), routed via `handle_command_shortcut` (`src/app/parity_actions.rs`) and `ui.take_command_shortcut()` (`src/app/edit_actions.rs`).
 - Verified `10,000`-map Explorer 3-run medians: `layout_us=1,744`, `mounted_rows=19`, `sem_nodes=291`, `scroll_p95_us=1,463`; `doc_switch_us=13`; `open_close_10x_rss_delta_kib=0`; live Xvfb `WM_DELETE`, `Escape`, `5/5 xdotool windowclose`, and `8s windowclose` all exit `0`.
 - `n=50` sustained ops (3-run medians): `split_wave_pan_zoom` P95 `12,182 us`, `split_3d_orbit_pan` P95 `8,245 us`, `heatmap_scroll` P95 `3,645 us`, `window_resize_sweep` P95 `3,633 us`, `telemetry_sim_poll_only` P95 `0 us`, `telemetry_sim_render_20hz` P95 `20,721 us`.
+
+## Final Native Cross-Platform & Routing Closure (`383fa73`, `e94242e`)
+
+- `windows.rs`: `dispatch_shortcuts_first` drains `take_command_shortcut()` / `take_shortcut()` / `take_gesture()` before `activate_no_rebuild()` across main, tool, and detached windows; added `Ctrl+B`, `Ctrl+,`, and `F1`.
+- `app/parity_actions.rs`: modal guard allows only `"escape"` while a modal is open.
+- `workspace_persist.rs`: OS config dir resolution (`KIVITUNER_STATE_DIR` -> Windows `%APPDATA%`/`%LOCALAPPDATA%` -> macOS `~/Library/Application Support` -> Linux `$XDG_CONFIG_HOME`/`~/.config`), unique temp filename + `sync_all()` atomic save, and read-only `import_legacy_prefs_readonly()`.
+- `app/domain_actions.rs`: `RefCell` zero-copy `CachedBinDiff` and `MultiRomMatrixDiff` caches avoid per-frame full-ROM cloning.

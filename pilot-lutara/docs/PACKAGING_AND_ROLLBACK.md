@@ -69,3 +69,10 @@ Startup & shutdown behavior:
 - **Remapped stripped binary (`=0.1.0-dev.8`):** `15,014,680 B` (`14.32 MiB`, `+55,288 B` vs `087b368` on `=0.1.0-dev.7` with `FB-1`/`FB-2`/`FB-3` adopted), `SHA-256 aa560aee307c4d4f0e1663a527fb7434b98aed01b014c7adc9bf813803ff9c5a`, `5` `ldd` libs, `ZERO_PRIVATE_PATHS_IN_BINARY`, `gitleaks` `no leaks found`.
 - **X11 close-path fix live on `crates.io`:** `WM_DELETE` exit `0`, `Escape` exit `0`, `5/5 xdotool windowclose` exits `[0, 0, 0, 0, 0]`, `8s windowclose` exit `0` (`released=True`).
 - **Rollback anchor:** Revert to `7ac0255` (`=0.1.0-dev.7`) or production Tauri `main` (`f255118`).
+
+## Final Native Test Build & Ed25519 Updater Readiness (`e94242e`)
+
+- **Real Ed25519 Minisign verification:** `updater_model.rs` now uses `minisign-verify = "0.3.0"` over canonical manifest metadata + SHA-256 digest (`signature_crypto_verified: true` only on valid Ed25519 signature against pinned `TEST-ONLY SYNTHETIC` key; live network downloads remain disabled).
+- **OS config directories:** `workspace_persist.rs` supports `KIVITUNER_STATE_DIR`, Windows `%APPDATA%`/`%LOCALAPPDATA%`, macOS `~/Library/Application Support`, and Linux `$XDG_CONFIG_HOME`/`~/.config` with `sync_all()` atomic saves and read-only legacy preference import.
+- **Linux x64 test build:** `15,218,296 B` stripped (`SHA-256 b177034fc2ae5ffee53d0823044ee3f20132fc47587d5aaa764583ba8391af90`, `5` `ldd` libs, `0` private paths, `gitleaks` clean, `hardware-sim-backend` delta `+43,352 B`). Packaged into `kiviTuner-native-linux-x64.zip` (`6,018,331 B`) inside `kiviTuner-Native-Final-Migration-Test-Kit.zip` (`6,110,072 B`, `19` entries, `SHA-256 4cc2b7dacff075ca48b178a9d03a4d424a297653c0369ef6d903e5aaba961b7a`).
+- **Windows x64 & macOS:** See [PLATFORM_BUILD_GUIDE.md](PLATFORM_BUILD_GUIDE.md) (Windows `cargo check` PASS, cross-link blocked by missing `x86_64-w64-mingw32-dlltool`; macOS blocked by `dispatch 0.2.0` license notice).

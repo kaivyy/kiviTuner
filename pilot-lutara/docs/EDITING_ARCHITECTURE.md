@@ -78,3 +78,9 @@ Three generic framework gaps were observed on published `0.1.0-dev.6`:
 - `src/matrix.rs` and `src/hex_tools.rs` call `.font_family("JetBrains Mono")` (`FB-1`), aligning tabular numeric and hex columns across Dark/Light/HiDPI scenes.
 - `src/app/edit_actions.rs` consumes `ui.take_command_shortcut()` (`FB-3`) before fallback handlers so focused editors and modals retain priority.
 - `64 MiB` 3-run medians: `rss_kib=97,304`, `edit_us=23`, `undo_us=2`, `redo_us=1`, `cow_bytes=4,096`, `flat_cache_b=0`, `save_as_us=28,525`.
+
+## Final Native Cleanup (`383fa73`)
+
+- `document.rs` / `document_ops.rs`: removed unused `last_dirty_ranges` field and getter (passes coalesced ranges directly).
+- `domain_diff.rs`: replaced per-cell `MemoryMap::new` allocation inside `compare_sessions_for_multi_rom` with direct `def.dtype.read_f64(&target_bytes[off..off + elem_sz], def.endian)`.
+- `waveform.rs`: `rom_layout_card` now reads live `session.shadow().len()` and bounded `session.defs` spans across Hex, Waveform, and Memory Map views.

@@ -33,4 +33,10 @@ Offline `kivi-defs::xdf` export uses `parse_xdf_bytes_validated_for_map` (`xdf_i
 ## Pre-`0.1.0-dev.8` Hardening Note (`a782d42`)
 
 - `execute_save_as` clones an immutable CoW `MemoryMap` snapshot and streams `read_window_vec` for HEX/SREC export (`flat_cache_b = 0`).
-- Offline updater manifest verification (`updater_model.rs`) validates local structure + SHA-256 via `kivi_core::hash::compute_hashes` with `signature_crypto_verified: false` (no Ed25519 crate in `pilot-lutara/Cargo.lock`).
+- Offline updater manifest verification (`updater_model.rs`) validated structure + SHA-256 via `kivi_core::hash::compute_hashes` with `signature_crypto_verified: false` (superseded by `e94242e` below).
+
+## Final Native Audit Delta (`383fa73`, `e94242e`)
+
+- `.sgo` and `.odx` inspection in `formats_import.rs` now delegates directly to `kivi_formats` (`SgoContainer::parse_sgo` and `parse_odx_flash`) read-only with honest diagnostics on invalid/opaque containers.
+- `file_save.rs` extracted from `file_workflow.rs` (`write_bytes_atomic` writes `&[u8]` directly without allocating a `MemoryMap`).
+- `updater_model.rs` upgraded to real Ed25519 Minisign verification via `minisign-verify = "0.3.0"` against a pinned `TEST-ONLY SYNTHETIC` public key (`signature_crypto_verified: true` only on valid Ed25519 signature + matching SHA-256 + canonical metadata).
