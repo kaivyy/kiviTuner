@@ -415,9 +415,8 @@ mod tests {
             _ => None,
         })
         .unwrap();
-        assert!(mac
-            .to_string_lossy()
-            .contains("Library/Application Support/kivituner-pilot/workspace-v1.cfg"));
+        let mac_norm = mac.to_string_lossy().replace('\\', "/");
+        assert!(mac_norm.contains("Library/Application Support/kivituner-pilot/workspace-v1.cfg"));
 
         let win = resolve_state_file_path_for("windows", |k| match k {
             "APPDATA" => Some("C:\\AppData".to_owned()),

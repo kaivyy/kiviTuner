@@ -18,6 +18,18 @@ Promotes `pilot-lutara/` on `migration/lutara` from `=0.1.0-dev.7` to official p
 - **Rollback anchor:** Previous `=0.1.0-dev.7` pin remains at `7ac02557e4d75808e323d3688045367ed0caa476` (and production Tauri `main` untouched at `f255118`).
 - **Local final reports (gitignored):** [dev8-final-release-qualification.md](reports/dev8-final-release-qualification.md) and [dev8-release-task-record.md](reports/dev8-release-task-record.md).
 
+## Native Windows 11 Session `0` Qualification (`=0.1.0-dev.8`, GNU + MSVC)
+
+Qualified both the portable MinGW-w64 GNU `.exe` (`12,169,368 B`) and a freshly built native Windows 11 MSVC `.exe` (`14,865,920 B`, `SHA-256 3db843593a6e1d718a65f48752121a27ff19696ebfea4fca1a0ba922144baaa8`, `rustc 1.100.1`, `MSVC 14.44.35207`, `rc.exe 10.0.26100.0`, `KIVI_REQUIRE_WIN_RES=1`, `0` private paths) on physical Windows 11 hardware (`Intel Core i3-8100T` / `Intel UHD Graphics 630`, `12 GiB` RAM, official `crates.io` `lutara = "=0.1.0-dev.8"`, zero `[patch.crates-io]`):
+
+- **Tests:** Fixed 1 Windows path-separator assertion in `src/workspace_persist.rs:418`; `85/85` default pilot tests PASS (`25.72s`) and `534/534` unit + integration tests PASS across `kivi-checksum`, `kivi-core`, `kivi-defs`, and `kivi-telemetry` (includes `54/54` `--lib`). Optional `hardware-backend`/`hardware-sim-backend` tests skipped on Windows due to transient DNS failure for uncached `winreg 0.56.0`/`serialport 4.10.1` (`89/89` verified on Linux).
+- **3-trial `--headless-bench` medians (`GPU = 0 B`):** MSVC `first_frame_us=14,871` / `inc_tab_us=6,948` / `64m save_as=90,302` / `10k scroll_p95=1,966` / `telemetry_20hz p95=20,159`; GNU `19,377` / `7,613` / `263,351` / `2,622` / `37,372`.
+- **Session `0` `--trace` (6s bounded idle):** MSVC `WorkingSetPrivate=3.99 MiB`, GNU `4.01 MiB`, `GPU=0 B`, `self_redraws=1`.
+- **Pixel parity:** Native Windows 11 MSVC vs GNU `12/12` `max_rgb_delta=0`; GNU vs Wine 10.0 `4/4` `max_rgb_delta=0`.
+- **Honest interactive boundary & Tauri footprint:** Installed production Tauri `v0.1.15` (`27,146,240 B`, `32` DLLs + external `WebView2 159.0.4402.78`) was audited read-only and remains intact. Interactive Console Session `1+` GUI qualification (live desktop windows, input, DWM screenshots, live Tauri comparison) remains **`BLOCKED`** (`SID_MATCH=False`, Session `0` isolation under zero-impersonation rules).
+- **Windows storage hygiene:** Reclaimed stale target dirs (`18.98 -> 4.27 GiB / 20.00 GiB`, peak `8.00 GiB`), `0` stray processes/tasks.
+- **Local reports (gitignored):** [windows-native-qualification.md](reports/windows-native-qualification.md) and [windows-native-task-record.md](reports/windows-native-task-record.md).
+
 ## Final Native Architecture Audit, Hardware Backend & Test Kit (`383fa73`..`e94242e`)
 
 Local-only milestone inside `pilot-lutara/` on top of `7c7a4e3` (no `git push`, no `main` merge, no `dev.9` bump, zero edits outside `pilot-lutara/`):

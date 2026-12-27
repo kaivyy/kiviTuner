@@ -42,11 +42,20 @@ Observed results (`56baece`, official `crates.io` `lutara = "=0.1.0-dev.8"`):
 - Wine 10.0 verification: `--headless-bench` exit `0` (`integrity_ok=true`, `vm_rss_kib=14,184`, `pss_kib=12,882`, Wine accounting), `--dump-ppm` exit `0` (`12` captures), Xvfb GUI smoke opened visible `1280x800` `kiviTuner` window at `t=2s` (`TERM` `RC=143`, no WM present).
 - Status: `LINK VERIFIED`, `RUNTIME VERIFIED` (Wine 10.0 only), `OWNER ACCEPTANCE PENDING` (native Windows 10/11 PC and SmartScreen behavior not yet tested).
 
-Native Windows MSVC build command (not executed on Linux host):
+Native Windows MSVC build command (verified on native Windows 11, `rustc 1.100.1`, VS Build Tools 2022 `MSVC 14.44.35207`, Windows SDK `10.0.26100.0` `x64\rc.exe`, `KIVI_REQUIRE_WIN_RES=1`):
 
 ```powershell
-cargo +stable build --release --locked --manifest-path pilot-lutara\Cargo.toml
+cargo +1.100.1-x86_64-pc-windows-msvc build --release --locked --offline -j2 --manifest-path pilot-lutara\Cargo.toml
 ```
+
+Observed native Windows 11 Session `0` results (`2562dd1` + test-only separator fix `src/workspace_persist.rs:418`, official `crates.io` `lutara = "=0.1.0-dev.8"`):
+- MSVC deliverable: `kiviTuner-native-windows-msvc-x64.exe` (`14,865,920 B`, `SHA-256 3db843593a6e1d718a65f48752121a27ff19696ebfea4fca1a0ba922144baaa8`, unsigned, `0.1.16.0`, `Windows GUI`, `.rsrc 0xA000`, `18` OS/UCRT/`VCRUNTIME140.dll` imports, `0` private path hits; only bare basename `kivituner_lutara_pilot.pdb`).
+- GNU portable deliverable (native Windows 11 Session `0`): `kiviTuner-native-windows-x64.exe` (`12,169,368 B`, `13` unique OS DLLs only).
+- Tests on native Windows 11 MSVC: `85/85` default pilot tests PASS (`25.72s`, after normalizing `\` -> `/` in `workspace_persist.rs:418`; `hardware-backend`/`hardware-sim-backend` skipped on Windows due to transient DNS failure fetching uncached `winreg 0.56.0`/`serialport 4.10.1`, `89/89` verified on Linux), `534/534` unit + integration tests PASS across `kivi-checksum`, `kivi-core`, `kivi-defs`, and `kivi-telemetry` (includes `54/54` `--lib`).
+- Paired 3-trial `--headless-bench` medians (`GPU = 0 B`): MSVC `first_frame_us=14,871`, `inc_tab_us=6,948`, `64m edit=23/undo=3/redo=2/save_as=90,302`, `10k scroll_p95=1,966`, `telemetry_20hz p95=20,159`; GNU `first_frame_us=19,377`, `inc_tab_us=7,613`, `64m save_as=263,351`, `10k scroll_p95=2,622`, `telemetry_20hz p95=37,372`.
+- Session `0` `--trace` (6s bounded idle): MSVC `WorkingSetPrivate=3.99 MiB` (`4,186,112 B`), GNU `4.01 MiB` (`4,202,496 B`), `GPU=0 B`, `self_redraws=1`.
+- Pixel parity: native Windows 11 MSVC vs GNU `12/12` `max_rgb_delta=0`; GNU vs Wine 10.0 `4/4` `max_rgb_delta=0`.
+- Status: `LINK VERIFIED`, Session `0` `RUNTIME VERIFIED`, interactive Console Session `1+` GUI **`BLOCKED`** (`SID_MATCH=False`: SSH runs in Session `0` under a different account SID from active Console Session `1`; zero impersonation enforced), `OWNER ACCEPTANCE PENDING`.
 
 Config path resolution on Windows (`src/workspace_persist.rs`):
 - Override: `KIVITUNER_STATE_DIR`
