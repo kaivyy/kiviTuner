@@ -4,7 +4,7 @@ Independent downstream consumer pilot for **Phase 6A/6B** connecting kiviTuner's
 
 - **Lutara Dependency (`pilot-lutara/Cargo.toml`):** Strictly pinned to published **`crates.io` `lutara = "=0.1.0-dev.8"`** (zero `[patch.crates-io]`, zero new Lutara Git/path overrides).
 - **Cargo Features (`pilot-lutara/Cargo.toml`):** `features = ["desktop-cpu", "visualization"]` (minimal profile with `desktop-cpu` software X11/Wayland presenter and `visualization` charts/CPU canvas; zero GPU crates, zero Node.js/JS/CSS/WebView)
-- **Root Workspace Isolation:** Parent `Cargo.toml` excludes `pilot-lutara`; parent `Cargo.lock` and `.gitignore` have **0 modifications** (`pilot-lutara/Cargo.lock` independently locks `257` packages after Phase 6B-5 offline domain crate integration).
+- **Root Workspace Isolation:** Parent `Cargo.toml` excludes `pilot-lutara`; parent `Cargo.lock` and `.gitignore` have **0 modifications** (`pilot-lutara/Cargo.lock` independently locks `267` packages after Phase 6B-5 offline domain crate integration and optional `kivi-flashing` / `minisign-verify` metadata).
 - **kiviTuner Production Branch (`main`):** Untouched; J2534/serial/flashing/ECU hardware write paths remain intentionally excluded and actively blocked in runtime dispatch.
 
 ## Published `crates.io` `=0.1.0-dev.8` Promotion & `FB-1`/`FB-2`/`FB-3` Adoption
@@ -26,7 +26,7 @@ Qualified both the portable MinGW-w64 GNU `.exe` (`12,169,368 B`) and a freshly 
 - **3-trial `--headless-bench` medians (`GPU = 0 B`):** MSVC `first_frame_us=14,871` / `inc_tab_us=6,948` / `64m save_as=90,302` / `10k scroll_p95=1,966` / `telemetry_20hz p95=20,159`; GNU `19,377` / `7,613` / `263,351` / `2,622` / `37,372`.
 - **Session `0` `--trace` (6s bounded idle):** MSVC `WorkingSetPrivate=3.99 MiB`, GNU `4.01 MiB`, `GPU=0 B`, `self_redraws=1`.
 - **Pixel parity:** Native Windows 11 MSVC vs GNU `12/12` `max_rgb_delta=0`; GNU vs Wine 10.0 `4/4` `max_rgb_delta=0`.
-- **Honest interactive boundary & Tauri footprint:** Installed production Tauri `v0.1.15` (`27,146,240 B`, `32` DLLs + external `WebView2 159.0.4402.78`) was audited read-only and remains intact. Interactive Console Session `1+` GUI qualification (live desktop windows, input, DWM screenshots, live Tauri comparison) remains **`BLOCKED`** (`SID_MATCH=False`, Session `0` isolation under zero-impersonation rules).
+- **Honest interactive boundary & Tauri footprint:** Installed production Tauri `v0.1.15` (`27,146,240 B`, `32` DLLs + external `WebView2 159.0.4402.78`) was audited read-only and remains intact. Interactive Console Session `1+` GUI qualification was initially **`BLOCKED`** during Session `0` (`SID_MATCH=False`, zero-impersonation rules) and was subsequently completed for `desktop-cpu` in `722e987` (see `Native Windows 11 Console Session 1 Live GUI Qualification` below); Windows DX12 `desktop-gpu` / `EXP-6` remains open.
 - **Windows storage hygiene:** Reclaimed stale target dirs (`18.98 -> 4.27 GiB / 20.00 GiB`, peak `8.00 GiB`), `0` stray processes/tasks.
 - **Local reports (gitignored):** [windows-native-qualification.md](reports/windows-native-qualification.md) and [windows-native-task-record.md](reports/windows-native-task-record.md).
 

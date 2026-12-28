@@ -36,7 +36,7 @@ Cross-compiled and **linked** on Linux via `mingw-w64` (`scripts/build-windows-g
   --out native-test-release/kiviTuner-native-windows-x64.exe
 ```
 
-Observed results (`56baece`, official `crates.io` `lutara = "=0.1.0-dev.8"`):
+Observed results (`56baece` initial Wine 10.0 baseline, subsequently verified on native Windows 11 Session `0` and Console Session `1` at `722e987` below; official `crates.io` `lutara = "=0.1.0-dev.8"`):
 - Deliverable: `kiviTuner-native-windows-x64.exe` (`12,169,368 B`, `SHA-256 414d364c618105107dbb163162bec91ea754cdfff67254cabad8da3a9a85b193`, unsigned GNU portable release; NOT MSVC).
 - PE DLL imports: built-in Windows OS DLLs only (zero `libgcc_s_seh-1.dll`, `libwinpthread-1.dll`, or `libstdc++-6.dll`).
 - Wine 10.0 verification: `--headless-bench` exit `0` (`integrity_ok=true`, `vm_rss_kib=14,184`, `pss_kib=12,882`, Wine accounting), `--dump-ppm` exit `0` (`12` captures), Xvfb GUI smoke opened visible `1280x800` `kiviTuner` window at `t=2s` (`TERM` `RC=143`, no WM present).
