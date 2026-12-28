@@ -3,14 +3,40 @@ use std::io;
 use std::rc::Rc;
 
 use lutara::{
-    run_cpu_windows_with_placement, CpuWindow, Rect, ShortcutBinding, ShortcutChord, ShortcutMap,
-    ShortcutScope, TextEngine, Ui, WindowAction, WindowPlacement, WindowRequest,
+    run_cpu_windows_with_placement, ControlsSide, CpuWindow, Rect, ShortcutBinding, ShortcutChord,
+    ShortcutMap, ShortcutScope, TextEngine, Ui, WindowAction, WindowChrome, WindowDecorations,
+    WindowPlacement, WindowRequest,
 };
 
 use crate::app::{
-    PilotApp, WindowChromeState, DETACHED_VIEWS, TOOL_WINDOW_KINDS, WINDOW_HEIGHT, WINDOW_WIDTH,
+    PilotApp, WindowChromeState, WindowControlsStyle, DETACHED_VIEWS, TOOL_WINDOW_KINDS,
+    WINDOW_HEIGHT, WINDOW_WIDTH,
 };
+use crate::theme::MENU_HEIGHT;
 use crate::views::render_scene;
+
+/// Selects native vs frameless custom window decorations so windows that render
+/// their own corner controls never display a duplicate OS titlebar.
+pub(crate) fn window_decorations_for_id(
+    win_id: u64,
+    controls_style: WindowControlsStyle,
+) -> WindowDecorations {
+    let side = match controls_style {
+        WindowControlsStyle::LeftTrafficLights => ControlsSide::Left,
+        WindowControlsStyle::RightWindowsIcons => ControlsSide::Right,
+    };
+    match win_id {
+        1 => WindowDecorations::Custom(
+            WindowChrome::new(u16::from(MENU_HEIGHT))
+                .resize_border(6)
+                .controls_side(side),
+        ),
+        2..=13 => {
+            WindowDecorations::Custom(WindowChrome::new(40).resize_border(6).controls_side(side))
+        }
+        _ => WindowDecorations::Native,
+    }
+}
 
 type ResizeCb = Box<dyn FnMut(Rect, &mut Ui)>;
 type PointerCb = Box<dyn FnMut(lutara::Input<'_>, &mut Ui)>;
@@ -428,16 +454,47 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
 
     let placed_windows: Vec<(CpuWindow<'_>, WindowPlacement)> = {
         let a = app.borrow();
+        let controls_style = a.controls_style;
         windows
             .into_iter()
             .map(|w| {
+                let decorations = window_decorations_for_id(w.id, controls_style);
                 let placement = match a.saved_window_position(w.id) {
-                    Some(pos) => WindowPlacement::new().position(pos),
-                    None => WindowPlacement::new(),
+                    Some(pos) => WindowPlacement::new()
+                        .decorations(decorations)
+                        .position(pos),
+                    None => WindowPlacement::new().decorations(decorations),
                 };
                 (w, placement)
             })
             .collect()
     };
     run_cpu_windows_with_placement(placed_windows, trace)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_decorations_prevent_duplicate_os_titlebars() {
+        match window_decorations_for_id(1, WindowControlsStyle::RightWindowsIcons) {
+            WindowDecorations::Custom(c) => {
+                assert_eq!(c.titlebar_height, u16::from(MENU_HEIGHT));
+                assert_eq!(c.controls_side, ControlsSide::Right);
+                assert_eq!(c.resize_border, 6);
+            }
+            other => panic!("expected Custom main chrome, got {other:?}"),
+        }
+        match window_decorations_for_id(2, WindowControlsStyle::LeftTrafficLights) {
+            WindowDecorations::Custom(c) => {
+                assert_eq!(c.controls_side, ControlsSide::Left);
+            }
+            other => panic!("expected Custom tool chrome, got {other:?}"),
+        }
+        assert!(matches!(
+            window_decorations_for_id(14, WindowControlsStyle::RightWindowsIcons),
+            WindowDecorations::Native
+        ));
+    }
 }
