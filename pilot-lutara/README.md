@@ -1,6 +1,6 @@
 # kiviTuner: Lutara Phase 6A/6B Offline Editing Pilot (`pilot-lutara`)
 
-Isolated downstream UI integration pilot on branch `migration/lutara` using the **Lutara** Rust GUI framework (`kaivyy/lutara`, pinned to published **`crates.io` `lutara = "=0.1.0-dev.8"`** with minimal `features = ["desktop-cpu", "visualization"]`, zero `[patch.crates-io]`).
+Isolated downstream UI integration pilot on branch `migration/lutara` using the **Lutara** Rust GUI framework (`kaivyy/lutara`, pinned to published **`crates.io` `lutara = "=0.1.0-dev.9"`** with minimal `features = ["desktop-cpu", "visualization"]`, zero `[patch.crates-io]`).
 
 - **Zero mutation of production `kiviTuner`:** Root `Cargo.toml` excludes `pilot-lutara`; root `Cargo.lock` and `.gitignore` stay completely untouched (`pilot-lutara/Cargo.lock` independently pins `267` packages).
 - **Direct Rust domain integration:** Links `kivi-core`, `kivi-defs`, `kivi-checksum`, `kivi-telemetry`, `kivi-project`, `kivi-diff`, `kivi-scanner`, `kivi-formats`, and `kivi-physics` directly without JSON/Tauri IPC.
@@ -8,7 +8,18 @@ Isolated downstream UI integration pilot on branch `migration/lutara` using the 
 
 See [MIGRATION.md](docs/MIGRATION.md), [DOMAIN_PARITY_6B5.md](docs/DOMAIN_PARITY_6B5.md), [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md), [FILE_WORKFLOW_ARCHITECTURE.md](docs/FILE_WORKFLOW_ARCHITECTURE.md), [WORKSPACE_ARCHITECTURE.md](docs/WORKSPACE_ARCHITECTURE.md), [HARDWARE_BACKEND_ARCHITECTURE.md](docs/HARDWARE_BACKEND_ARCHITECTURE.md), [PLATFORM_BUILD_GUIDE.md](docs/PLATFORM_BUILD_GUIDE.md), and [QUALIFICATION_6B4.md](docs/QUALIFICATION_6B4.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
 
-## Cross-Platform Native Standalone Test Release (`70ced94..722e987`)
+## Published `crates.io` Promotion (`=0.1.0-dev.9`)
+
+Promotes `pilot-lutara` from `=0.1.0-dev.8` to official published **`crates.io` `lutara = "=0.1.0-dev.9"`** (zero `[patch.crates-io]`, `267` lock packages, strictly the `6` active `lutara*` registry crates updated with exact `crates.io` SHA-256 digests, `lutara-render-gpu` absent, `src/modals/about.rs` and `src/views.rs` labels synced):
+
+- **Linux verification (`rustc 1.100.1`):** `check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.9` **PASS** (`86/86` pilot tests + `54/54` core domain tests, `source=crates.io`, `root_cargo_lock=untouched`), `--features hardware-sim-backend` **`90/90` PASS (`27.18s`)**, remapped stripped binary **`14,382,504 B`** (`SHA-256 01b8e85729651265d72b64b9e94c001414d2183d214722ce1f4ba3872cecb86d`, `5` `ldd` libs, `0` private host paths), `kiviTuner-native-linux-x64.AppImage` **`6,326,776 B`** (`SHA-256 ccd84756c5e061b65c0d7c870edc626f07f4613420a33546cee00c38ec90e274`, `--appimage-extract-and-run --headless-bench` PASS), live Xvfb smoke **`RC=0`**.
+- **3-run Linux headless bench medians (`=0.1.0-dev.9`):** `first_frame_us=16,357`, `inc_tab_us=6,980`, `vm_rss_kib=17,156`, `pss_kib=15,259`, `doc_switch_us=14`, `64m edit_us=17`, `64m rss_kib=97,928`, `10k scroll_p95_us=838`, `heatmap_scroll p50=6,655 us`, `window_resize_sweep p50=6,119 us`, `telemetry_20hz p50=14,024 us`.
+- **Windows x64 artifacts (`=0.1.0-dev.9`):**
+  - `kiviTuner-native-windows-x64.exe` (GNU portable, `12,206,744 B`, `SHA-256 a42dbb5ece65908deb496f5ce0d3606b441b3b344800b0281117dbcf93e965a3`, `0` private host paths).
+  - `kiviTuner-native-windows-msvc-x64.exe` (native MSVC, `14,899,712 B`, `SHA-256 c639b0d7324f67f476648d53540db77bf9336c3413798d583d174066263ae2b1`, `0` private host paths): **`86/86` pilot tests (`25.71s`)**, headless bench (`first_frame_us=14,352`, `explorer_10k scroll_p95=1,003 us`, `heatmap_scroll p50=1,114 us`, `window_resize_sweep p50=1,121 us`, `telemetry_20hz p50=14,705 us`), Windows 11 Console Session `1` interactive smoke (`LAST_RESULT=0`, `WIN_COUNT=1`, `WS_B=29,057,024`, `PRIV_B=13,791,232`, `WM_CLOSE EXITED=True`).
+- **Known pre-existing note:** `clippy --all-targets -D warnings` flags only pre-existing `clippy::useless_conversion` at `src/windows.rs:30,483` (`u16::from(MENU_HEIGHT)`); `src/windows.rs` was left untouched to keep this promotion strictly scoped. macOS `.dmg` stays `BLOCKED` pending a macOS/Xcode host.
+
+## Historical Cross-Platform Native Standalone Test Release (`70ced94..722e987`)
 
 Overall status: **PARTIAL** (Windows x64 `.exe` GNU + MSVC and Linux x64 `.AppImage` built and verified on official published `crates.io` `lutara = "=0.1.0-dev.8"`, including native Windows 11 Session `0` and Console Session `1` `desktop-cpu` verification at `722e987`; Windows DX12 `desktop-gpu` / `EXP-6` remains open and macOS `.dmg` artifacts are blocked pending a macOS/Xcode host).
 

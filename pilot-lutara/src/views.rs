@@ -195,7 +195,7 @@ fn empty_workspace(app: &PilotApp, height: u16, k: KiviTokens) -> Column {
                     .width(Width::Content)
                     .card(badge_chip("eb2", "Offline fixture", k.accent_tint, k.accent))
                     .width(Width::Content)
-                    .card(badge_chip("eb3", "Lutara 0.1.0-dev.8", k.elevated, k.muted))
+                    .card(badge_chip("eb3", "Lutara 0.1.0-dev.9", k.elevated, k.muted))
                     .width(Width::Content),
             ),
         k.surface,
