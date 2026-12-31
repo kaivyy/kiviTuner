@@ -2,7 +2,8 @@
 
 Independent downstream consumer pilot for **Phase 6A/6B** connecting kiviTuner's real Rust crates (`kivi-core`, `kivi-defs`, `kivi-checksum`, `kivi-telemetry`) directly to Lutara (`kaivyy/lutara`) inside an isolated sub-workspace (`pilot-lutara/`) on branch `migration/lutara`.
 
-- **Lutara Dependency (`pilot-lutara/Cargo.toml`):** Strictly pinned to published **`crates.io` `lutara = "=0.1.0-dev.8"`** (zero `[patch.crates-io]`, zero new Lutara Git/path overrides).
+- **Lutara Dependency (`pilot-lutara/Cargo.toml`):** Strictly pinned to published **`crates.io` `lutara = "=0.1.0-dev.9"`** (zero `[patch.crates-io]`, zero new Lutara Git/path overrides).
+- **Maintenance baseline** is `fa50979` (published dev.9). For rollback, use that checkpoint in a separate clean checkout and follow the [platform checks](PLATFORM_BUILD_GUIDE.md). Earlier measurements retain their original pins.
 - **Cargo Features (`pilot-lutara/Cargo.toml`):** `features = ["desktop-cpu", "visualization"]` (minimal profile with `desktop-cpu` software X11/Wayland presenter and `visualization` charts/CPU canvas; zero GPU crates, zero Node.js/JS/CSS/WebView)
 - **Root Workspace Isolation:** Parent `Cargo.toml` excludes `pilot-lutara`; parent `Cargo.lock` and `.gitignore` have **0 modifications** (`pilot-lutara/Cargo.lock` independently locks `267` packages after Phase 6B-5 offline domain crate integration and optional `kivi-flashing` / `minisign-verify` metadata).
 - **kiviTuner Production Branch (`main`):** Untouched; J2534/serial/flashing/ECU hardware write paths remain intentionally excluded and actively blocked in runtime dispatch.

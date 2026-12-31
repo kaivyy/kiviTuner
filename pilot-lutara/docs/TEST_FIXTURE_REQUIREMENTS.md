@@ -19,6 +19,8 @@ Because `migration/lutara` isolates all native migration edits inside `pilot-lut
 
 ## 3. Running Tiers Explicitly
 
+For the published dev.9 pilot, run the [clean-checkout guard and simulator checks](PLATFORM_BUILD_GUIDE.md) before refreshing test artifacts. Verify synthetic source bytes before and after the file and editing suites. Keep the original dev.9 artifact manifest tied to `fa50979` until the maintenance build passes.
+
 ```sh
 # Tier 1: portable pilot tests (always offline-safe)
 cargo +stable test --locked --offline --manifest-path pilot-lutara/Cargo.toml

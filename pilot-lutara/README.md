@@ -17,7 +17,7 @@ Promotes `pilot-lutara` from `=0.1.0-dev.8` to official published **`crates.io` 
 - **Windows x64 artifacts (`=0.1.0-dev.9`):**
   - `kiviTuner-native-windows-x64.exe` (GNU portable, `12,206,744 B`, `SHA-256 a42dbb5ece65908deb496f5ce0d3606b441b3b344800b0281117dbcf93e965a3`, `0` private host paths).
   - `kiviTuner-native-windows-msvc-x64.exe` (native MSVC, `14,899,712 B`, `SHA-256 c639b0d7324f67f476648d53540db77bf9336c3413798d583d174066263ae2b1`, `0` private host paths): **`86/86` pilot tests (`25.71s`)**, headless bench (`first_frame_us=14,352`, `explorer_10k scroll_p95=1,003 us`, `heatmap_scroll p50=1,114 us`, `window_resize_sweep p50=1,121 us`, `telemetry_20hz p50=14,705 us`), Windows 11 Console Session `1` interactive smoke (`LAST_RESULT=0`, `WIN_COUNT=1`, `WS_B=29,057,024`, `PRIV_B=13,791,232`, `WM_CLOSE EXITED=True`).
-- **Known pre-existing note:** `clippy --all-targets -D warnings` flags only pre-existing `clippy::useless_conversion` at `src/windows.rs:30,483` (`u16::from(MENU_HEIGHT)`); `src/windows.rs` was left untouched to keep this promotion strictly scoped. macOS `.dmg` stays `BLOCKED` pending a macOS/Xcode host.
+- **Maintenance after `fa50979`** passes the existing `u16` menu height directly to the window chrome and its assertion. The measurements above refer to the original promotion. See [verification steps](docs/PLATFORM_BUILD_GUIDE.md).
 
 ## Historical Cross-Platform Native Standalone Test Release (`70ced94..722e987`)
 

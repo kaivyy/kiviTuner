@@ -27,7 +27,7 @@ pub(crate) fn window_decorations_for_id(
     };
     match win_id {
         1 => WindowDecorations::Custom(
-            WindowChrome::new(u16::from(MENU_HEIGHT))
+            WindowChrome::new(MENU_HEIGHT)
                 .resize_border(6)
                 .controls_side(side),
         ),
@@ -480,7 +480,7 @@ mod tests {
     fn window_decorations_prevent_duplicate_os_titlebars() {
         match window_decorations_for_id(1, WindowControlsStyle::RightWindowsIcons) {
             WindowDecorations::Custom(c) => {
-                assert_eq!(c.titlebar_height, u16::from(MENU_HEIGHT));
+                assert_eq!(c.titlebar_height, MENU_HEIGHT);
                 assert_eq!(c.controls_side, ControlsSide::Right);
                 assert_eq!(c.resize_border, 6);
             }

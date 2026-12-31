@@ -1,6 +1,14 @@
 # Platform Build Guide (`pilot-lutara`)
 
-Reproducible build notes for the independent native `kiviTuner` workspace (`pilot-lutara/`), pinned to published `crates.io` `lutara = "=0.1.0-dev.8"` (`default-features = false`, `features = ["desktop-cpu", "visualization"]`).
+Reproducible build notes for the independent native `kiviTuner` workspace (`pilot-lutara/`), pinned to published `crates.io` `lutara = "=0.1.0-dev.9"` (`default-features = false`, `features = ["desktop-cpu", "visualization"]`).
+
+Use a clean checkout for the production lock guard. Run from the repository root with the release toolchain (Rust 1.100.1).
+
+```sh
+./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.9
+cargo clippy --locked --offline -j1 --manifest-path pilot-lutara/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --offline -j1 --manifest-path pilot-lutara/Cargo.toml --features hardware-sim-backend
+```
 
 ## 1. Linux x64 (`x86_64-unknown-linux-gnu`)
 
@@ -78,6 +86,6 @@ Packaged via `scripts/build-linux-appimage.sh` using official `AppImage/type2-ru
 
 ## 4. macOS (`aarch64-apple-darwin` / `x86_64-apple-darwin`)
 
-- **Published `crates.io` `lutara-platform 0.1.0-dev.8`:** still **BLOCKED** (`compile_error!` due to `dispatch 0.2.0` lacking MIT copyright/permission notice).
+- **Published `crates.io` `lutara-platform 0.1.0-dev.9`:** still **BLOCKED** (`compile_error!` due to `dispatch 0.2.0` lacking MIT copyright/permission notice).
 - **Isolated local Lutara candidate (`fix/macos-desktop-cpu-winit31` @ `e0e9cd0`):** upgrades `winit` to `=0.31.0-beta.5` (`dispatch2 v0.3.1`, zero `dispatch v0.2`), passes `aarch64-apple-darwin` and `x86_64-apple-darwin` compile checks (`cargo check`) against `pilot-lutara` and passes `85/85` Linux pilot tests.
 - **DMG packaging script (`scripts/build-macos-dmg.sh`):** verified via `--dry-run` for `arm64` and `x64`. Status: candidate `COMPILE VERIFIED`, `.dmg` artifact `BLOCKED` (no macOS/Xcode build host present; no fake `.dmg` fabricated).
