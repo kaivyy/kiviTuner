@@ -1,6 +1,6 @@
 # kiviTuner: Lutara Phase 6A/6B Offline Editing Pilot (`pilot-lutara`)
 
-Isolated downstream UI integration pilot on branch `migration/lutara` using the **Lutara** Rust GUI framework (`kaivyy/lutara`, pinned to published **`crates.io` `lutara = "=0.1.0-dev.9"`** with minimal `features = ["desktop-cpu", "visualization"]`, zero `[patch.crates-io]`).
+Isolated downstream UI integration pilot on branch `migration/lutara` using the **Lutara** Rust GUI framework (`kaivyy/lutara`, pinned to published **`crates.io` `lutara = "=0.1.0-dev.10"`** with minimal `features = ["desktop-cpu", "visualization"]`, zero `[patch.crates-io]`).
 
 - **Zero mutation of production `kiviTuner`:** Root `Cargo.toml` excludes `pilot-lutara`; root `Cargo.lock` and `.gitignore` stay completely untouched (`pilot-lutara/Cargo.lock` independently pins `267` packages).
 - **Direct Rust domain integration:** Links `kivi-core`, `kivi-defs`, `kivi-checksum`, `kivi-telemetry`, `kivi-project`, `kivi-diff`, `kivi-scanner`, `kivi-formats`, and `kivi-physics` directly without JSON/Tauri IPC.
@@ -8,7 +8,13 @@ Isolated downstream UI integration pilot on branch `migration/lutara` using the 
 
 See [MIGRATION.md](docs/MIGRATION.md), [DOMAIN_PARITY_6B5.md](docs/DOMAIN_PARITY_6B5.md), [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md), [FILE_WORKFLOW_ARCHITECTURE.md](docs/FILE_WORKFLOW_ARCHITECTURE.md), [WORKSPACE_ARCHITECTURE.md](docs/WORKSPACE_ARCHITECTURE.md), [HARDWARE_BACKEND_ARCHITECTURE.md](docs/HARDWARE_BACKEND_ARCHITECTURE.md), [PLATFORM_BUILD_GUIDE.md](docs/PLATFORM_BUILD_GUIDE.md), and [QUALIFICATION_6B4.md](docs/QUALIFICATION_6B4.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
 
-## Published `crates.io` Promotion (`=0.1.0-dev.9`)
+## Published security preview (`=0.1.0-dev.10`)
+
+Only the six resolved Lutara packages change. The CPU desktop and visualization profile does not enable the GPU renderer or the Linux accessibility adapter. No application editing or hardware behavior changes. Keep existing Windows test artifacts labeled dev.9. Follow the [platform build guide](docs/PLATFORM_BUILD_GUIDE.md) and [fixture requirements](docs/TEST_FIXTURE_REQUIREMENTS.md) for independent qualification.
+
+Linux qualification passed the dependency guard, 86 pilot tests, 54 domain tests, 90 simulator tests and Clippy with warnings denied. At 1120 × 720, Xvfb captures of dev.9, dev.10 and the extracted AppImage matched after resize and Tab. These are virtual desktop checks. Physical Windows and macOS builds remain separate.
+
+## Historical promotion (`=0.1.0-dev.9`)
 
 Promotes `pilot-lutara` from `=0.1.0-dev.8` to official published **`crates.io` `lutara = "=0.1.0-dev.9"`** (zero `[patch.crates-io]`, `267` lock packages, strictly the `6` active `lutara*` registry crates updated with exact `crates.io` SHA-256 digests, `lutara-render-gpu` absent, `src/modals/about.rs` and `src/views.rs` labels synced):
 

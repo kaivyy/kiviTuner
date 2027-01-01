@@ -9,7 +9,7 @@ Reference UI is the v0.1.16 React source at `f255118` (`306` Tauri commands,
 ## Canonical Full-Application Parity Matrix (Post-Stage D/E/F/I/M/Q)
 
 Allowed statuses: `COMPLETE`, `PARTIAL`, `MISSING`, `CANDIDATE-QUALIFIED`, `BLOCKED`, `NOT RUN`, `DEFERRED`.
-Updated after official **`crates.io` `lutara = "=0.1.0-dev.9"`** promotion (zero `[patch.crates-io]`, zero hardware/network crates). The titlebar height cleanup leaves the parity classifications unchanged. All `3` Lutara framework feedback items (`FB-1`, `FB-2`, `FB-3`) are now adopted on published `0.1.0-dev.8` (`29 COMPLETE, 0 PARTIAL, 2 BLOCKED, 1 DEFERRED`), while physical desktop/input/multi-monitor/macOS/Windows/hardware/packaging gates remain explicitly open.
+Updated after official **`crates.io` `lutara = "=0.1.0-dev.10"`** promotion (zero `[patch.crates-io]`, zero hardware/network crates). The dependency-only update leaves the parity classifications unchanged. All `3` Lutara framework feedback items (`FB-1`, `FB-2`, `FB-3`) are now adopted on published `0.1.0-dev.8` (`29 COMPLETE, 0 PARTIAL, 2 BLOCKED, 1 DEFERRED`), while physical desktop/input/multi-monitor/macOS/Windows/hardware/packaging gates remain explicitly open.
 
 | Feature ID | Tauri Ref | Native Ref (`pilot-lutara/src/`) | Functional Requirements | Visual Requirements | Backend Deps | Test Coverage | Status | Known Limitations | Missing Work |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

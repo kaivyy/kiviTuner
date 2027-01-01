@@ -2,13 +2,17 @@
 
 Independent downstream consumer pilot for **Phase 6A/6B** connecting kiviTuner's real Rust crates (`kivi-core`, `kivi-defs`, `kivi-checksum`, `kivi-telemetry`) directly to Lutara (`kaivyy/lutara`) inside an isolated sub-workspace (`pilot-lutara/`) on branch `migration/lutara`.
 
-- **Lutara Dependency (`pilot-lutara/Cargo.toml`):** Strictly pinned to published **`crates.io` `lutara = "=0.1.0-dev.9"`** (zero `[patch.crates-io]`, zero new Lutara Git/path overrides).
-- **Maintenance baseline** is `fa50979` (published dev.9). For rollback, use that checkpoint in a separate clean checkout and follow the [platform checks](PLATFORM_BUILD_GUIDE.md). Earlier measurements retain their original pins.
+- **Lutara Dependency (`pilot-lutara/Cargo.toml`):** Strictly pinned to published **`crates.io` `lutara = "=0.1.0-dev.10"`** (zero `[patch.crates-io]`, zero new Lutara Git/path overrides).
+- **Maintenance baseline** is `beac677` (published dev.9 with the menu-height lint fix). For rollback, use that checkpoint in a separate clean checkout and follow the [platform checks](PLATFORM_BUILD_GUIDE.md). Earlier measurements retain their original pins.
 - **Cargo Features (`pilot-lutara/Cargo.toml`):** `features = ["desktop-cpu", "visualization"]` (minimal profile with `desktop-cpu` software X11/Wayland presenter and `visualization` charts/CPU canvas; zero GPU crates, zero Node.js/JS/CSS/WebView)
 - **Root Workspace Isolation:** Parent `Cargo.toml` excludes `pilot-lutara`; parent `Cargo.lock` and `.gitignore` have **0 modifications** (`pilot-lutara/Cargo.lock` independently locks `267` packages after Phase 6B-5 offline domain crate integration and optional `kivi-flashing` / `minisign-verify` metadata).
 - **kiviTuner Production Branch (`main`):** Untouched; J2534/serial/flashing/ECU hardware write paths remain intentionally excluded and actively blocked in runtime dispatch.
 
-## Published `crates.io` `=0.1.0-dev.8` Promotion & `FB-1`/`FB-2`/`FB-3` Adoption
+## Security dependency promotion to dev.10
+
+Use the [published security preview](https://github.com/kaivyy/lutara/releases/tag/v0.1.0-dev.10). Check the pilot lock separately with `cargo audit -f pilot-lutara/Cargo.lock`. No zbus dependency is active in this profile. If adding Linux accessibility later, check the [application lock guidance](https://github.com/kaivyy/lutara/blob/v0.1.0-dev.10/SECURITY.md) before accepting the graph.
+
+## Historical `crates.io` `=0.1.0-dev.8` Promotion & `FB-1`/`FB-2`/`FB-3` Adoption
 
 Promotes `pilot-lutara/` on `migration/lutara` from `=0.1.0-dev.7` to official published **`crates.io` `lutara = "=0.1.0-dev.8"`** (upstream release `main` @ `7e822d4ec21615aca67c18725d04334eb9525b82`, annotated tag `v0.1.0-dev.8` `fbd6078f992c1ca11ebcb9b101e9cfd49a8bedc0`, OIDC run `51940970013`). Only the `6` active `lutara*` crates updated in `pilot-lutara/Cargo.lock` (`257` packages, byte-exact checksums, zero `[patch.crates-io]`, zero hardware/network crates, `0` unsafe).
 

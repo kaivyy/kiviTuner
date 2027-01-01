@@ -26,7 +26,7 @@ kivi-flashing = { path = "../crates/kivi-flashing", default-features = false, op
 minisign-verify = "0.3.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-lutara = { version = "=0.1.0-dev.9", default-features = false, features = ["desktop-cpu", "visualization"] }
+lutara = { version = "=0.1.0-dev.10", default-features = false, features = ["desktop-cpu", "visualization"] }
 
 [profile.release]
 opt-level = 3
